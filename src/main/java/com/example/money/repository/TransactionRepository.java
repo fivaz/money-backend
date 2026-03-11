@@ -215,6 +215,36 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             @Param("endDateTime") OffsetDateTime endDateTime
     );
 
+    // find all transactions of a given month up to a certain date
+    @Query("""
+                SELECT t FROM Transaction t
+                JOIN FETCH t.account
+                LEFT JOIN FETCH t.destination
+                LEFT JOIN FETCH t.budget
+                WHERE t.userId = :userId
+                  AND t.isDeleted = false
+                  AND (
+                      (t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+                          AND t.spreadStart <= :endOfMonthDate
+                          AND t.spreadEnd >= :startOfMonthDate
+                      )
+                      OR
+                      (
+                          (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+                          AND t.date >= :startOfMonthDateTime
+                          AND t.date <= :endOfMonthDateTime
+                      )
+                  )
+                ORDER BY t.date DESC
+            """)
+    List<Transaction> findByUserIdAndDateRange(
+            @Param("userId") String userId,
+            @Param("startOfMonthDate") LocalDate startOfMonthDate,
+            @Param("endOfMonthDate") LocalDate endOfMonthDate,
+            @Param("startOfMonthDateTime") OffsetDateTime startOfMonthDateTime,
+            @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime
+    );
+
     /*Old*/
 
     @Query(value = """

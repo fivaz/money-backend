@@ -15,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.*;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,6 +45,45 @@ public class TransactionController {
 
         Page<Transaction> result = transactionRepository.searchByDescriptionOrBudgetName(userId, query, pageable);
         return ResponseEntity.ok(result);
+    }
+
+    @GetMapping
+    public ResponseEntity<List<Transaction>> getTransactionsByMonth(
+            @RequestParam String asOf,
+            @RequestHeader("X-User-Timezone") String timezone,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("firebaseUid");
+
+        ZoneId zoneId = ZoneId.of(timezone);
+
+        // Parse the asOf string (yyyy-MM-dd)
+        LocalDate asOfDate = LocalDate.parse(asOf);
+
+        // Convert the specific date to the YearMonth representation
+        YearMonth ym = YearMonth.from(asOfDate);
+
+        // Start of month in user timezone
+        ZonedDateTime startOfMonth = ym.atDay(1).atStartOfDay(zoneId);
+        // Date at 23:59:59 in user timezone (end of the asOf day)
+        ZonedDateTime endOfDay = asOfDate.atTime(LocalTime.of(23, 59, 59)).atZone(zoneId);
+
+        OffsetDateTime startOfMonthUTC = startOfMonth.toOffsetDateTime();
+        OffsetDateTime endOfDayUTC = endOfDay.toOffsetDateTime();
+
+        LocalDate startOfMonthDate = startOfMonth.toLocalDate();
+        //noinspection UnnecessaryLocalVariable
+        LocalDate endOfMonthDate = asOfDate;
+
+        List<Transaction> transactions = transactionRepository.findByUserIdAndDateRange(
+                userId,
+                startOfMonthDate,
+                endOfMonthDate,
+                startOfMonthUTC,
+                endOfDayUTC
+        );
+
+        return ResponseEntity.ok(transactions);
     }
 
     @GetMapping("/monthly-summary")
