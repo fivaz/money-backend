@@ -41,3 +41,5 @@ out/
 ### Secrets ###
 src/main/resources/firebase-credentials.json
 src/main/resources/secrets.properties
+
+copy_remote_db.sh
