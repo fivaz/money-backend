@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Optional;
 
 public interface BudgetRepository extends JpaRepository<Budget, Long> {
+    @Query("SELECT MIN(item.sortOrder) FROM Budget item WHERE item.userId = :userId AND item.isDeleted = false")
+    Integer findLowestSortOrder(@Param("userId") String userId);
+
     List<Budget> findByUserIdAndIsDeletedFalseOrderBySortOrderAsc(String userId);
 
     Optional<Budget> findByIdAndUserIdAndIsDeletedFalse(Long id, String userId);

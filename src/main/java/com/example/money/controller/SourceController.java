@@ -48,6 +48,9 @@ public class SourceController {
         try {
             source.setId(null);
             source.setUserId(userId);
+            // New items appear at the top, matching the frontend's insertion position.
+            Integer lowest = sourceRepository.findLowestSortOrder(userId);
+            source.setSortOrder(lowest == null ? 0 : Math.subtractExact(lowest, 1));
             Source saved = sourceRepository.save(source);
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
         } catch (Exception e) {

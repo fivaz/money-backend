@@ -122,6 +122,9 @@ public class BudgetController {
         try {
             budget.setId(null);
             budget.setUserId(userId);
+            // New items appear at the top, matching the frontend's insertion position.
+            Integer lowest = budgetRepository.findLowestSortOrder(userId);
+            budget.setSortOrder(lowest == null ? 0 : Math.subtractExact(lowest, 1));
             Budget saved = budgetRepository.save(budget);
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
         } catch (Exception e) {
