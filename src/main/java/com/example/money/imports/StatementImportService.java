@@ -79,7 +79,7 @@ public class StatementImportService {
     @Transactional(readOnly = true)
     public List<BudgetOption> budgetOptions(String userId) {
         return budgets.findByUserIdAndIsDeletedFalseOrderBySortOrderAsc(userId).stream()
-                .map(b -> new BudgetOption(b.getId(), b.getName(), b.getStartAt(), b.getEndAt())).toList();
+                .map(b -> new BudgetOption(b.getId(), b.getName(), b.getIcon(), b.getStartAt(), b.getEndAt())).toList();
     }
 
     @Transactional(readOnly = true)

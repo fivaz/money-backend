@@ -2,7 +2,9 @@ package com.example.money.imports;
 
 import com.example.money.config.FirebaseConfig;
 import com.example.money.entity.Account;
+import com.example.money.entity.Budget;
 import com.example.money.repository.AccountRepository;
+import com.example.money.repository.BudgetRepository;
 import com.example.money.repository.TransactionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,7 @@ class StatementImportControllerTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired AccountRepository accounts;
+    @Autowired BudgetRepository budgets;
     @Autowired TransactionRepository transactions;
     @Autowired StatementImportService service;
 
@@ -60,6 +63,14 @@ class StatementImportControllerTest {
         var first = transactions.findByUserIdAndSourceAccountHashAndSourceReferenceIn("test-user-123", hash, List.of("301")).get(0);
         var later = transactions.findByUserIdAndSourceAccountHashAndSourceReferenceIn("test-user-123", hash, List.of("302")).get(0);
         assertThat(Duration.between(later.getDate().toInstant(), first.getDate().toInstant())).isEqualTo(Duration.ofMinutes(2));
+    }
+
+    @Test void includesBudgetIconsInImportOptions() throws Exception {
+        budgets.save(Budget.builder().userId("test-user-123").name("Groceries").icon("ShoppingCart").amount(java.math.BigDecimal.valueOf(10000)).build());
+        mvc.perform(get("/statement-imports/budgets"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name", is("Groceries")))
+                .andExpect(jsonPath("$[0].icon", is("ShoppingCart")));
     }
 
 }

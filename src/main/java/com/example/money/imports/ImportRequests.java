@@ -20,6 +20,6 @@ public final class ImportRequests {
     public record Result(int imported, int skipped) {}
     public record SuggestionRequest(List<String> names) {}
     public record Suggestion(int index, Long budgetId) {}
-    public record BudgetOption(Long id, String name, LocalDate startAt, LocalDate endAt) {}
+    public record BudgetOption(Long id, String name, String icon, LocalDate startAt, LocalDate endAt) {}
     public record History(Long id, String fileName, java.time.Instant createdAt, int count) {}
 }
