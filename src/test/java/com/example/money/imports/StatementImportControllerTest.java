@@ -66,11 +66,10 @@ class StatementImportControllerTest {
     }
 
     @Test void includesBudgetIconsInImportOptions() throws Exception {
-        budgets.save(Budget.builder().userId("test-user-123").name("Groceries").icon("ShoppingCart").amount(java.math.BigDecimal.valueOf(10000)).build());
+        budgets.save(Budget.builder().userId("test-user-123").name("Icon test budget").icon("ShoppingCart").amount(java.math.BigDecimal.valueOf(10000)).build());
         mvc.perform(get("/statement-imports/budgets"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].name", is("Groceries")))
-                .andExpect(jsonPath("$[0].icon", is("ShoppingCart")));
+                .andExpect(jsonPath("$[?(@.name == 'Icon test budget')].icon", contains("ShoppingCart")));
     }
 
 }
