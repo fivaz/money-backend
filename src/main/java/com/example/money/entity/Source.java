@@ -1,6 +1,7 @@
 package com.example.money.entity;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import lombok.Data;
@@ -30,6 +31,10 @@ public class Source {
     private BigDecimal balance;
 
     private String icon;
+
+    // Null/false identifies pre-history records, whose existing value is the baseline.
+    @JsonIgnore
+    private Boolean historyEnabled = false;
 
 
     @Column(nullable = false, updatable = false)
