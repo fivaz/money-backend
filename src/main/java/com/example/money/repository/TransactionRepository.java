@@ -15,6 +15,19 @@ import java.util.List;
 
 public interface TransactionRepository extends JpaRepository<Transaction, Long> {
 
+    List<Transaction> findByUserIdAndSourceAccountHashAndSourceReferenceIn(
+            String userId, String sourceAccountHash, List<String> references);
+
+    @Query("""
+            SELECT t FROM Transaction t JOIN FETCH t.budget b
+            WHERE t.userId = :userId AND t.isDeleted = false AND b.isDeleted = false
+              AND LOWER(TRIM(t.description)) IN :names
+            ORDER BY t.date DESC, t.id DESC
+            """)
+    List<Transaction> findBudgetSuggestions(@Param("userId") String userId, @Param("names") List<String> names);
+
+    List<Transaction> findByUserIdAndStatementImportId(String userId, Long statementImportId);
+
     //    find transactions of an account in a given month (based on spread -> date)
     @Query("""
                 SELECT t FROM Transaction t

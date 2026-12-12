@@ -1,6 +1,8 @@
 package com.example.money.controller;
 
 import com.example.money.entity.*;
+import com.example.money.config.FirebaseConfig;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.example.money.repository.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 class TransactionControllerTest {
 
+    @MockitoBean private FirebaseConfig firebaseConfig;
     @Autowired private MockMvc mockMvc;
     @Autowired private TransactionRepository transactionRepository;
     @Autowired private AccountRepository accountRepository;

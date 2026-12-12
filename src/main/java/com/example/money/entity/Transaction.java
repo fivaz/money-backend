@@ -18,6 +18,7 @@ import java.time.OffsetDateTime;
 
 @Data
 @Entity
+@Table(uniqueConstraints = @UniqueConstraint(name = "uk_statement_transaction", columnNames = {"user_id", "source_account_hash", "source_currency", "source_reference"}))
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -66,6 +67,28 @@ public class Transaction {
     @JsonDeserialize(using = StringToLocalDateDeserializer.class)
     private LocalDate spreadEnd;
 
+
+    // Import identity is hidden from regular transaction API responses and cannot be edited there.
+    @JsonIgnore
+    @Column(length = 64)
+    private String sourceAccountHash;
+
+    @JsonIgnore
+    @Column(length = 3)
+    private String sourceCurrency;
+
+    @JsonIgnore
+    @Column(length = 30)
+    private String sourceReference;
+
+    @JsonIgnore
+    private Long statementImportId;
+
+    @JsonIgnore
+    private LocalDate sourceValueDate;
+
+    @JsonIgnore
+    private Long sourceOriginalAmount;
 
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
