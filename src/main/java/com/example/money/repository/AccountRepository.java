@@ -12,5 +12,8 @@ import java.util.Optional;
 public interface AccountRepository extends JpaRepository<Account, Long> {
     List<Account> findByUserIdAndIsDeletedFalseOrderBySortOrderAsc(String userId);
 
+    @Query("SELECT MAX(item.sortOrder) FROM Account item WHERE item.userId = :userId AND item.isDeleted = false")
+    Integer findHighestSortOrder(@Param("userId") String userId);
+
     Optional<Account> findByIdAndUserIdAndIsDeletedFalse(Long id, String userId);
 }

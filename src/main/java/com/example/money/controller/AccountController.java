@@ -116,6 +116,8 @@ public class AccountController {
         try {
             account.setId(null);
             account.setUserId(userId);
+            Integer highest = accountRepository.findHighestSortOrder(userId);
+            account.setSortOrder(highest == null ? 0 : Math.addExact(highest, 1));
             Account saved = accountRepository.save(account);
             return ResponseEntity.status(HttpStatus.CREATED).body(saved);
         } catch (Exception e) {

@@ -8,8 +8,8 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 
 public interface SourceRepository extends JpaRepository<Source, Long> {
-    @Query("SELECT MIN(item.sortOrder) FROM Source item WHERE item.userId = :userId AND item.isDeleted = false")
-    Integer findLowestSortOrder(@Param("userId") String userId);
+    @Query("SELECT MAX(item.sortOrder) FROM Source item WHERE item.userId = :userId AND item.isDeleted = false")
+    Integer findHighestSortOrder(@Param("userId") String userId);
 
     List<Source> findByUserIdAndIsDeletedFalseOrderBySortOrderAsc(String userId);
 
