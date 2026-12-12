@@ -14,6 +14,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.*;
 import java.util.List;
@@ -84,6 +85,23 @@ public class TransactionController {
         );
 
         return ResponseEntity.ok(transactions);
+    }
+
+    @GetMapping("/overview")
+    public ResponseEntity<List<Transaction>> getOverviewTransactions(
+            @RequestParam LocalDate from,
+            @RequestParam LocalDate through,
+            @RequestHeader("X-User-Timezone") String timezone,
+            HttpServletRequest request) {
+        if (through.isBefore(from) || through.isAfter(from.plusMonths(24))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid overview date range");
+        }
+        String userId = (String) request.getAttribute("firebaseUid");
+        ZoneId zone = ZoneId.of(timezone);
+        LocalDate endExclusive = through.plusDays(1);
+        return ResponseEntity.ok(transactionRepository.findForOverview(userId, from, endExclusive,
+                from.atStartOfDay(zone).toOffsetDateTime(),
+                endExclusive.atStartOfDay(zone).toOffsetDateTime()));
     }
 
     @GetMapping("/monthly-summary")

@@ -28,6 +28,24 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
 
     List<Transaction> findByUserIdAndStatementImportId(String userId, Long statementImportId);
 
+    // Retrieve both cash-date and budget-reference matches, including recurring transactions.
+    @Query("""
+            SELECT t FROM Transaction t
+            JOIN FETCH t.account
+            LEFT JOIN FETCH t.destination
+            LEFT JOIN FETCH t.budget
+            WHERE t.userId = :userId AND t.isDeleted = false
+              AND (
+                  (t.date >= :startTime AND t.date < :endTime)
+                  OR (t.referenceDate >= :startDate AND t.referenceDate < :endDate)
+                  OR (t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+                      AND t.spreadStart < :endDate AND t.spreadEnd >= :startDate)
+              )
+            """)
+    List<Transaction> findForOverview(@Param("userId") String userId,
+            @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
+            @Param("startTime") OffsetDateTime startTime, @Param("endTime") OffsetDateTime endTime);
+
     //    find transactions of an account in a given month (based on spread -> date)
     @Query("""
                 SELECT t FROM Transaction t
