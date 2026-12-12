@@ -3,6 +3,7 @@ package com.example.money.imports;
 import com.example.money.config.FirebaseConfig;
 import com.example.money.entity.Account;
 import com.example.money.repository.AccountRepository;
+import com.example.money.repository.TransactionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,8 +15,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
+import java.time.Duration;
 import static com.example.money.imports.ImportRequests.*;
 import static org.hamcrest.Matchers.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -28,6 +31,7 @@ class StatementImportControllerTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired AccountRepository accounts;
+    @Autowired TransactionRepository transactions;
     @Autowired StatementImportService service;
 
     @Test void importsChecksAndUndoesThroughAuthenticatedEndpoints() throws Exception {
@@ -44,4 +48,18 @@ class StatementImportControllerTest {
         mvc.perform(delete("/statement-imports/{id}", batch)).andExpect(status().isOk()).andExpect(jsonPath("$.removed", is(1)));
         mvc.perform(get("/statement-imports")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
     }
+    @Test void acceptsStatementPositionsInTheImportRequest() throws Exception {
+        Account account = accounts.save(Account.builder().userId("test-user-123").name("Checking").build());
+        String hash = "c".repeat(64);
+        String body = "{\"account\":\"" + hash + "\",\"fileName\":\"sample.pdf\",\"accountId\":" + account.getId() + ",\"rows\":[" +
+                "{\"reference\":\"301\",\"date\":\"2026-07-02\",\"description\":\"First\",\"amount\":100,\"sourceCurrency\":\"CHF\",\"originalAmount\":100,\"kind\":\"expense\",\"statementOrder\":0}," +
+                "{\"reference\":\"302\",\"date\":\"2026-07-02\",\"description\":\"Later\",\"amount\":100,\"sourceCurrency\":\"CHF\",\"originalAmount\":100,\"kind\":\"expense\",\"statementOrder\":2}]}";
+        mvc.perform(post("/statement-imports").header("X-User-Timezone", "Europe/Zurich")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.imported", is(2)));
+        var first = transactions.findByUserIdAndSourceAccountHashAndSourceReferenceIn("test-user-123", hash, List.of("301")).get(0);
+        var later = transactions.findByUserIdAndSourceAccountHashAndSourceReferenceIn("test-user-123", hash, List.of("302")).get(0);
+        assertThat(Duration.between(later.getDate().toInstant(), first.getDate().toInstant())).isEqualTo(Duration.ofMinutes(2));
+    }
+
 }

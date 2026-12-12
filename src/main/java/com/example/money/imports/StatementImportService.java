@@ -14,6 +14,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.*;
@@ -98,6 +101,8 @@ public class StatementImportService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid account."));
         Set<String> selected = new HashSet<>();
         Map<Long, Budget> selectedBudgets = new HashMap<>();
+        Map<LocalDate, Integer> lastPosition = new HashMap<>();
+        Map<String, OffsetDateTime> orderedDates = new HashMap<>();
         for (Row row : request.rows()) {
             if (row == null) throw invalid("Invalid transaction.");
             validateReference(row.reference(), row.sourceCurrency());
@@ -108,6 +113,17 @@ public class StatementImportService {
                     !("expense".equals(row.kind()) || "income".equals(row.kind())) ||
                     ("income".equals(row.kind()) && row.budgetId() != null) ||
                     ("CHF".equals(row.sourceCurrency()) && !row.amount().equals(row.originalAmount()))) throw invalid("Invalid transaction details.");
+            int previousPosition = lastPosition.getOrDefault(row.date(), -1);
+            int position = row.statementOrder() == null ? previousPosition + 1 : row.statementOrder();
+            if (position < 0 || position > 720 || position <= previousPosition)
+                throw invalid("Invalid statement order for the transaction date.");
+            // Descending timestamps make the app's default newest-first sort match the statement's row order.
+            LocalDateTime localTime = row.date().atTime(12, 0).minusMinutes(position);
+            var offsets = zone.getRules().getValidOffsets(localTime);
+            if (offsets.size() != 1)
+                throw invalid("Cannot assign a unique time during the timezone transition; import a smaller statement.");
+            orderedDates.put(key(row.sourceCurrency(), row.reference()), OffsetDateTime.of(localTime, offsets.get(0)));
+            lastPosition.put(row.date(), position);
             if (row.budgetId() != null) {
                 Budget budget = selectedBudgets.computeIfAbsent(row.budgetId(), id -> budgets.findByIdAndUserIdAndIsDeletedFalse(id, userId)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid budget.")));
@@ -130,7 +146,7 @@ public class StatementImportService {
             // Money stores transaction amounts in integer rappen, including imported CHF equivalents.
             BigDecimal amount = BigDecimal.valueOf(row.amount());
             tx.setAmount("expense".equals(row.kind()) ? amount.negate() : amount);
-            tx.setDate(row.date().atTime(12, 0).atZone(zone).toOffsetDateTime());
+            tx.setDate(orderedDates.get(key(row.sourceCurrency(), row.reference())));
             tx.setAccount(account); tx.setBudget(row.budgetId() == null ? null : selectedBudgets.get(row.budgetId())); tx.setPaid(true);
             tx.setStatementImportId(batch.getId()); tx.setSourceAccountHash(request.account());
             tx.setSourceCurrency(row.sourceCurrency()); tx.setSourceReference(row.reference());

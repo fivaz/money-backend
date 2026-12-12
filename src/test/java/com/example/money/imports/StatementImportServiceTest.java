@@ -18,6 +18,8 @@ import org.springframework.web.server.ResponseStatusException;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.Duration;
+import java.time.ZoneId;
 import java.util.List;
 import static com.example.money.imports.ImportRequests.*;
 import static org.assertj.core.api.Assertions.*;
@@ -81,6 +83,69 @@ class StatementImportServiceTest {
         assertThat(transactions.findByUserIdAndSourceAccountHashAndSourceReferenceIn(USER, HASH, List.of("777"))
                 .get(0).getAmount()).isEqualByComparingTo("1");
     }
+    private Row ordered(String reference, LocalDate date, Integer order) {
+        return new Row(reference, date, date, "Statement entry " + reference, 100L,
+                "CHF", 100L, "expense", null, order);
+    }
+
+    private Transaction imported(String reference) {
+        return transactions.findByUserIdAndSourceAccountHashAndSourceReferenceIn(USER, HASH, List.of(reference)).get(0);
+    }
+
+    @Test void preservesStatementOrderWhenImportedInSeveralSelections() {
+        LocalDate date = LocalDate.of(2026, 7, 2);
+        Row first = ordered("10", date, 0);
+        Row second = ordered("11", date, 1);
+        Row third = ordered("12", date, 2);
+        assertThat(service.save(USER, request(List.of(first, third)), "Europe/Zurich")).isEqualTo(new Result(2, 0));
+        assertThat(service.save(USER, request(List.of(second)), "Europe/Zurich")).isEqualTo(new Result(1, 0));
+        entityManager.flush(); entityManager.clear();
+        var firstTime = imported("10").getDate().toInstant();
+        var secondTime = imported("11").getDate().toInstant();
+        var thirdTime = imported("12").getDate().toInstant();
+        assertThat(Duration.between(secondTime, firstTime)).isEqualTo(Duration.ofMinutes(1));
+        assertThat(Duration.between(thirdTime, secondTime)).isEqualTo(Duration.ofMinutes(1));
+        assertThat(firstTime.atZone(ZoneId.of("Europe/Zurich")).toLocalDate()).isEqualTo(date);
+        assertThat(firstTime.atZone(ZoneId.of("Europe/Zurich")).toLocalTime()).isEqualTo(java.time.LocalTime.of(12, 0));
+        assertThat(secondTime.atZone(ZoneId.of("Europe/Zurich")).toLocalTime()).isEqualTo(java.time.LocalTime.of(11, 59));
+        assertThat(thirdTime.atZone(ZoneId.of("Europe/Zurich")).toLocalTime()).isEqualTo(java.time.LocalTime.of(11, 58));
+    }
+
+    @Test void preservesMinuteSpacingAndDateAcrossDaylightSavingDates() {
+        for (LocalDate date : List.of(LocalDate.of(2026, 3, 29), LocalDate.of(2026, 10, 25))) {
+            String prefix = date.getMonthValue() == 3 ? "30" : "40";
+            assertThat(service.save(USER, request(List.of(ordered(prefix + "1", date, 0), ordered(prefix + "2", date, 1))),
+                    "Europe/Zurich").imported()).isEqualTo(2);
+            var first = imported(prefix + "1").getDate().toInstant();
+            var second = imported(prefix + "2").getDate().toInstant();
+            assertThat(Duration.between(second, first)).isEqualTo(Duration.ofMinutes(1));
+            assertThat(first.atZone(ZoneId.of("Europe/Zurich")).toLocalDate()).isEqualTo(date);
+            assertThat(second.atZone(ZoneId.of("Europe/Zurich")).toLocalDate()).isEqualTo(date);
+        }
+    }
+
+    @Test void finalAvailableMinuteStaysOnTheStatementDate() {
+        LocalDate date = LocalDate.of(2026, 7, 2);
+        assertThat(service.save(USER, request(List.of(ordered("720", date, 720))), "Europe/Zurich").imported()).isEqualTo(1);
+        var timestamp = imported("720").getDate().toInstant().atZone(ZoneId.of("Europe/Zurich"));
+        assertThat(timestamp.toLocalDate()).isEqualTo(date);
+        assertThat(timestamp.toLocalTime()).isEqualTo(java.time.LocalTime.MIDNIGHT);
+    }
+
+    @Test void handlesLegacyClientsAndRejectsInvalidOrAmbiguousPositions() {
+        LocalDate date = LocalDate.of(2026, 3, 29);
+        Row first = ordered("20", date, null), second = ordered("21", date, null);
+        assertThat(service.save(USER, request(List.of(first, second)), "Europe/Zurich").imported()).isEqualTo(2);
+        assertThat(Duration.between(imported("21").getDate().toInstant(), imported("20").getDate().toInstant())).isEqualTo(Duration.ofMinutes(1));
+        assertThatThrownBy(() -> service.save(USER, request(List.of(ordered("22", date, 721))), "Europe/Zurich"))
+                .isInstanceOf(ResponseStatusException.class);
+        // On the spring clock change, 02:30 does not exist in Zurich.
+        assertThatThrownBy(() -> service.save(USER, request(List.of(ordered("23", date, 570))), "Europe/Zurich"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.save(USER, request(List.of(ordered("24", date, 4), ordered("25", date, 4))), "Europe/Zurich"))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
     @Test void rejectsOtherUsersAccountsAndBudgetsBeforeSavingAnyRows() {
         Account other = accounts.save(Account.builder().userId("other").name("Other").build());
         Budget otherBudget = budgets.save(Budget.builder().userId("other").name("Other").amount(BigDecimal.ONE).build());
