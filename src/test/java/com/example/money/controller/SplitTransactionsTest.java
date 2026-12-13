@@ -7,7 +7,6 @@ import com.example.money.entity.Transaction;
 import com.example.money.repository.AccountRepository;
 import com.example.money.repository.BudgetRepository;
 import com.example.money.repository.TransactionRepository;
-import com.example.money.service.BudgetAllocationMigration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +39,6 @@ class SplitTransactionsTest {
     @Autowired AccountRepository accounts;
     @Autowired BudgetRepository budgets;
     @Autowired TransactionRepository transactions;
-    @Autowired BudgetAllocationMigration migration;
     Account account; Budget groceries; Budget household; Budget foreign;
 
     @BeforeEach void setup() {
@@ -74,7 +72,7 @@ class SplitTransactionsTest {
         mvc.perform(put("/transactions/{id}",id).contentType(MediaType.APPLICATION_JSON)
                         .content(body(-12000,groceries,null)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.budget.id", is(groceries.getId().intValue())))
-                .andExpect(jsonPath("$.allocations",hasSize(1)));
+                .andExpect(jsonPath("$.allocations",hasSize(0)));
     }
 
     @Test void rejectsInvalidSplitsAndPreservesPreviousValueOnFailure() throws Exception {
@@ -108,13 +106,24 @@ class SplitTransactionsTest {
                 .andExpect(status().isForbidden());
     }
 
-    @Test void migrationCopiesLegacyBudgetAssignmentsAndIsIdempotent() throws Exception {
-        Transaction legacy=transactions.saveAndFlush(Transaction.builder().userId("test-user-123").description("Legacy").amount(BigDecimal.valueOf(-4321))
-                .date(OffsetDateTime.parse("2026-02-01T12:00:00Z")).account(account).budget(groceries).isPaid(true).build());
-        migration.run(null);
-        migration.run(null);
-        mvc.perform(get("/accounts/{id}/transactions",account.getId()).param("asOf","2026-02-01").header("X-User-Timezone","Europe/Zurich"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[?(@.id == " + legacy.getId() + ")].allocations[0].amount",contains(closeTo(4321.0, 0.001))));
+    @Test void singleBudgetAndLegacySingleAllocationRequestsDoNotStoreAllocations() throws Exception {
+        JsonNode created = mapper.readTree(mvc.perform(post("/transactions").contentType(MediaType.APPLICATION_JSON)
+                .content(body(-12000, groceries, null)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.allocations", hasSize(0)))
+                .andReturn().getResponse().getContentAsString());
+        long id = created.get("id").asLong();
+        mvc.perform(put("/transactions/{id}", id).contentType(MediaType.APPLICATION_JSON)
+                .content(body(-12000, null, List.of(part(household, 12000)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.budget.id", is(household.getId().intValue())))
+                .andExpect(jsonPath("$.allocations", hasSize(0)));
+        mvc.perform(put("/transactions/{id}", id).contentType(MediaType.APPLICATION_JSON)
+                .content(body(-12000, null, List.of(part(groceries, 9000), part(household, 3000)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.budget").doesNotExist())
+                .andExpect(jsonPath("$.allocations", hasSize(2)));
+        mvc.perform(put("/transactions/{id}", id).contentType(MediaType.APPLICATION_JSON)
+                .content(body(-12000, null, null)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.budget").doesNotExist())
+                .andExpect(jsonPath("$.allocations", hasSize(0)));
     }
 
     private Map<String,Object> part(Budget budget, Number amount) { return Map.of("budget",Map.of("id",budget.getId()),"amount",amount); }

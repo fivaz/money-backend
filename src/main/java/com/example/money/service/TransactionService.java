@@ -26,18 +26,16 @@ public class TransactionService {
     private final AccountRepository accountRepository;
     private final BudgetRepository budgetRepository;
 
-    /** Resolve all budget assignments; legacy single-budget requests become one allocation. */
-    public List<TransactionBudgetAllocation> validatedAllocations(Transaction input, String userId, Transaction existing) {
+    public record BudgetAssignment(Budget budget, List<TransactionBudgetAllocation> allocations) {}
+
+    /** Resolve single-budget requests without storing a duplicate allocation. */
+    public BudgetAssignment validatedAssignment(Transaction input, String userId, Transaction existing) {
         List<TransactionBudgetAllocation> requested = input.getAllocations();
-        if ((requested == null || requested.isEmpty()) && !hasBudget(input)) return List.of();
-        if (input.getAmount() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount is required.");
         if (requested == null || requested.isEmpty()) {
-            Budget budget = resolveBudget(input.getBudget().getId(), userId, existing);
-            TransactionBudgetAllocation part = new TransactionBudgetAllocation();
-            part.setBudget(budget);
-            part.setAmount(input.getAmount().abs());
-            return List.of(part);
+            Budget budget = hasBudget(input) ? resolveBudget(input.getBudget().getId(), userId, existing) : null;
+            return new BudgetAssignment(budget, List.of());
         }
+        if (input.getAmount() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount is required.");
         if (requested.size() > 100 || (requested.size() > 1 && hasBudget(input))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A split cannot also have a single budget.");
         }
@@ -64,7 +62,9 @@ public class TransactionService {
         if (total.compareTo(input.getAmount().abs()) != 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Allocation amounts must equal the transaction amount.");
         }
-        return result;
+        // Accept an older client sending one allocation, but store only its budget reference.
+        if (result.size() == 1) return new BudgetAssignment(result.get(0).getBudget(), List.of());
+        return new BudgetAssignment(null, result);
     }
 
     private Budget resolveBudget(Long id, String userId, Transaction existing) {

@@ -3,7 +3,6 @@ package com.example.money.controller;
 import com.example.money.dto.MonthlyExpenseSummary;
 import com.example.money.entity.Budget;
 import com.example.money.entity.Transaction;
-import com.example.money.entity.TransactionBudgetAllocation;
 import org.springframework.transaction.annotation.Transactional;
 import com.example.money.repository.BudgetRepository;
 import com.example.money.repository.TransactionRepository;
@@ -122,11 +121,11 @@ public class TransactionController {
         transaction.setUserId(userId);
         transaction.setId(null);
 
-        List<TransactionBudgetAllocation> allocations = transactionService.validatedAllocations(transaction, userId, null);
+        TransactionService.BudgetAssignment assignment = transactionService.validatedAssignment(transaction, userId, null);
         transaction.setAllocations(new java.util.ArrayList<>());
-        transactionService.replaceAllocations(transaction, allocations);
+        transactionService.replaceAllocations(transaction, assignment.allocations());
 
-        transaction.setBudget(allocations.size() == 1 ? allocations.get(0).getBudget() : null);
+        transaction.setBudget(assignment.budget());
 
         Transaction saved = transactionService.saveTransactionWithAccountChecks(transaction, userId);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
@@ -153,7 +152,7 @@ public class TransactionController {
                     .body(Map.of("message", "Unauthorized or deleted transaction."));
         }
 
-        List<TransactionBudgetAllocation> allocations = transactionService.validatedAllocations(updated, userId, tx);
+        TransactionService.BudgetAssignment assignment = transactionService.validatedAssignment(updated, userId, tx);
 
         // Validate account
         if (transactionService.doesNotOwnAccount(updated.getAccount(), userId)) {
@@ -170,9 +169,9 @@ public class TransactionController {
         }
 
         // Apply updates to transaction only after all validation succeeds.
-        tx.setBudget(allocations.size() == 1 ? allocations.get(0).getBudget() : null);
+        tx.setBudget(assignment.budget());
         transactionService.copyUpdatableFields(updated, tx);
-        transactionService.replaceAllocations(tx, allocations);
+        transactionService.replaceAllocations(tx, assignment.allocations());
 
         Transaction saved = transactionRepository.save(tx);
         return ResponseEntity.ok(saved);

@@ -67,6 +67,7 @@ class StatementImportServiceTest {
         assertThat(imported.getDate().toLocalDate()).isEqualTo(row.date());
         assertThat(imported.isPaid()).isTrue();
         assertThat(imported.getBudget().getId()).isEqualTo(budget.getId());
+        assertThat(imported.getAllocations()).isEmpty();
         Long batch = service.history(USER).get(0).id();
         assertThatThrownBy(() -> service.undo("another-user", batch)).isInstanceOf(ResponseStatusException.class);
         assertThat(service.undo(USER, batch)).isEqualTo(1);

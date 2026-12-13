@@ -27,11 +27,14 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
     List<Transaction> findBudgetSuggestions(@Param("userId") String userId, @Param("names") List<String> names);
 
     @Query("""
-            SELECT t FROM Transaction t JOIN FETCH t.budget
-            WHERE NOT EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t)
+            SELECT t FROM Transaction t
+            WHERE t.id > :afterId
+              AND EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t)
+              AND (t.budget IS NOT NULL OR
+                   (SELECT COUNT(a.id) FROM TransactionBudgetAllocation a WHERE a.transaction = t) = 1)
             ORDER BY t.id
             """)
-    List<Transaction> findLegacyBudgetedWithoutAllocation(org.springframework.data.domain.Pageable page);
+    List<Transaction> findWithAllocationsAfterId(@Param("afterId") Long afterId, Pageable page);
 
     List<Transaction> findByUserIdAndStatementImportId(String userId, Long statementImportId);
 
