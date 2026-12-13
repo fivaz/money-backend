@@ -39,42 +39,52 @@ public class TransactionService {
         if (requested.size() > 100 || (requested.size() > 1 && hasBudget(input))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A split cannot also have a single budget.");
         }
-        Set<Long> seen = new HashSet<>();
+        Set<Long> seenIds = new HashSet<>();
         BigDecimal total = BigDecimal.ZERO;
         List<TransactionBudgetAllocation> result = new ArrayList<>();
         for (TransactionBudgetAllocation part : requested) {
-            if (part == null || part.getBudget() == null || part.getBudget().getId() == null ||
-                    !seen.add(part.getBudget().getId()) || part.getAmount() == null ||
-                    (requested.size() > 1 && (part.getAmount().signum() <= 0 || part.getAmount().stripTrailingZeros().scale() > 0)) ||
-                    part.getAmount().signum() < 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Budget allocations must be distinct and split amounts must be positive whole rappen.");
+            if (part == null || part.getAmount() == null || part.getAmount().signum() < 0 ||
+                    (requested.size() > 1 && (part.getAmount().signum() == 0 || part.getAmount().stripTrailingZeros().scale() > 0))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Split amounts must be positive whole rappen.");
             }
-            Budget budget = resolveBudget(part.getBudget().getId(), userId, existing);
+            if (part.getId() != null && (!seenIds.add(part.getId()) || existing == null || existing.getAllocations().stream()
+                    .noneMatch(old -> part.getId().equals(old.getId())))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid transaction part.");
+            }
+            Budget budget = part.getBudget() == null ? null : resolveBudget(part.getBudget().getId(), userId, existing);
             TransactionBudgetAllocation resolved = new TransactionBudgetAllocation();
+            resolved.setId(part.getId());
             resolved.setBudget(budget);
             resolved.setAmount(part.getAmount());
+            resolved.setDescription(part.getDescription() == null ? (input.getDescription() == null ? "" : input.getDescription()) : part.getDescription());
+            resolved.setReferenceDate(part.getReferenceDate() == null ? input.getReferenceDate() : part.getReferenceDate());
             result.add(resolved);
             total = total.add(part.getAmount());
         }
-        if (requested.size() == 1 && hasBudget(input) && !input.getBudget().getId().equals(result.get(0).getBudget().getId())) {
+        if (requested.size() == 1 && hasBudget(input) && (result.get(0).getBudget() == null ||
+                !input.getBudget().getId().equals(result.get(0).getBudget().getId()))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Budget and allocation must match.");
         }
         if (total.compareTo(input.getAmount().abs()) != 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Allocation amounts must equal the transaction amount.");
         }
-        // Accept an older client sending one allocation, but store only its budget reference.
-        if (result.size() == 1) return new BudgetAssignment(result.get(0).getBudget(), List.of());
+        if (result.size() == 1) {
+            input.setReferenceDate(result.get(0).getReferenceDate());
+            input.setDescription(result.get(0).getDescription());
+            return new BudgetAssignment(result.get(0).getBudget(), List.of());
+        }
         return new BudgetAssignment(null, result);
     }
 
     private Budget resolveBudget(Long id, String userId, Transaction existing) {
+        if (id == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid budget.");
         Budget budget = budgetRepository.findById(id)
                 .filter(candidate -> userId.equals(candidate.getUserId()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid budget."));
         boolean previouslyAssigned = existing != null &&
                 ((existing.getBudget() != null && id.equals(existing.getBudget().getId())) ||
                  (existing.getAllocations() != null && existing.getAllocations().stream()
-                         .anyMatch(part -> id.equals(part.getBudget().getId()))));
+                         .anyMatch(part -> part.getBudget() != null && id.equals(part.getBudget().getId()))));
         if (budget.isDeleted() && !previouslyAssigned) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid budget.");
         }
@@ -85,16 +95,19 @@ public class TransactionService {
         List<TransactionBudgetAllocation> existing = target.getAllocations();
         if (existing == null) { existing = new ArrayList<>(); target.setAllocations(existing); }
         Set<Long> wanted = new HashSet<>();
-        for (TransactionBudgetAllocation part : requested) wanted.add(part.getBudget().getId());
-        existing.removeIf(part -> !wanted.contains(part.getBudget().getId()));
+        for (TransactionBudgetAllocation part : requested) if (part.getId() != null) wanted.add(part.getId());
+        existing.removeIf(part -> part.getId() != null && !wanted.contains(part.getId()));
         for (TransactionBudgetAllocation part : requested) {
-            TransactionBudgetAllocation match = existing.stream()
-                    .filter(old -> old.getBudget().getId().equals(part.getBudget().getId())).findFirst().orElse(null);
+            TransactionBudgetAllocation match = part.getId() == null ? null : existing.stream()
+                    .filter(old -> part.getId().equals(old.getId())).findFirst().orElse(null);
             if (match == null) {
                 part.setTransaction(target);
                 existing.add(part);
             } else {
+                match.setBudget(part.getBudget());
                 match.setAmount(part.getAmount());
+                match.setDescription(part.getDescription());
+                match.setReferenceDate(part.getReferenceDate());
             }
         }
     }

@@ -79,7 +79,7 @@ public class BudgetService {
         BigDecimal previousTransactionsSum = transactionRepository
                 .findByBudgetIdAndDateInRange(budget.getId(), startDate, endDate, startDateTime, endDateTime)
                 .stream()
-                .map(transaction -> transaction.amountForBudget(budget.getId()))
+                .map(transaction -> amountForBudgetInRange(transaction, budget.getId(), startDate, endDate, startDateTime, endDateTime))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         int monthsBetween = monthsBetweenInclusive(startDate, targetMonth);
@@ -88,4 +88,20 @@ public class BudgetService {
                 .multiply(BigDecimal.valueOf(monthsBetween))
                 .add(previousTransactionsSum);
     }
+    private BigDecimal amountForBudgetInRange(Transaction transaction, Long budgetId, LocalDate start, LocalDate end,
+                                               OffsetDateTime startTime, OffsetDateTime endTime) {
+        if (transaction.getAllocations() == null || transaction.getAllocations().isEmpty()) return transaction.amountForBudget(budgetId);
+        return transaction.getAllocations().stream()
+                .filter(part -> part.getBudget() != null && budgetId.equals(part.getBudget().getId()))
+                .filter(part -> {
+                    LocalDate reference = part.getReferenceDate();
+                    if (reference != null) return !reference.isBefore(start) && !reference.isAfter(end);
+                    if (transaction.getSpreadStart() != null && transaction.getSpreadEnd() != null)
+                        return !transaction.getSpreadStart().isAfter(end) && !transaction.getSpreadEnd().isBefore(start);
+                    return !transaction.getDate().isBefore(startTime) && !transaction.getDate().isAfter(endTime);
+                })
+                .map(part -> part.getAmount().multiply(BigDecimal.valueOf(transaction.getAmount().signum())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
 }

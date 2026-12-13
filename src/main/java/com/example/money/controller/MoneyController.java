@@ -72,6 +72,7 @@ public class MoneyController {
         OffsetDateTime startOfMonthTime = startOfMonth.atStartOfDay(zoneId).toOffsetDateTime();
         OffsetDateTime endOfMonthTime = endOfMonth.atTime(LocalTime.MAX).atZone(zoneId).toOffsetDateTime();
 
-        return transactionRepository.calculateBudgetedAmountInDateRange(userId, startOfMonth, endOfMonth, startOfMonthTime, endOfMonthTime);
+        return transactionRepository.calculateBudgetedAmountInDateRange(userId, startOfMonth, endOfMonth, startOfMonthTime, endOfMonthTime)
+                .add(transactionRepository.calculateBudgetedAllocationsInDateRange(userId, startOfMonth, endOfMonth, startOfMonthTime, endOfMonthTime));
     }
 }

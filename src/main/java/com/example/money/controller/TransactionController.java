@@ -126,6 +126,7 @@ public class TransactionController {
         transactionService.replaceAllocations(transaction, assignment.allocations());
 
         transaction.setBudget(assignment.budget());
+        if (assignment.allocations().size() > 1) transaction.setReferenceDate(null);
 
         Transaction saved = transactionService.saveTransactionWithAccountChecks(transaction, userId);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
@@ -171,6 +172,7 @@ public class TransactionController {
         // Apply updates to transaction only after all validation succeeds.
         tx.setBudget(assignment.budget());
         transactionService.copyUpdatableFields(updated, tx);
+        if (assignment.allocations().size() > 1) tx.setReferenceDate(null);
         transactionService.replaceAllocations(tx, assignment.allocations());
 
         Transaction saved = transactionRepository.save(tx);

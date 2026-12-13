@@ -58,7 +58,7 @@ public class Transaction {
     @JsonIgnore
     public BigDecimal amountForBudget(Long budgetId) {
         if (allocations != null && !allocations.isEmpty()) {
-            return allocations.stream().filter(a -> a.getBudget().getId().equals(budgetId))
+            return allocations.stream().filter(a -> a.getBudget() != null && a.getBudget().getId().equals(budgetId))
                     .map(TransactionBudgetAllocation::getAmount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                     .multiply(BigDecimal.valueOf(amount.signum()));

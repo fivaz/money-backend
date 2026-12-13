@@ -39,7 +39,7 @@ public class BudgetAllocationMigration implements ApplicationRunner {
                     continue;
                 }
                 TransactionBudgetAllocation allocation = allocations.get(0);
-                if (!transaction.getUserId().equals(allocation.getBudget().getUserId()) ||
+                if (allocation.getBudget() == null || !transaction.getUserId().equals(allocation.getBudget().getUserId()) ||
                         allocation.getAmount().compareTo(transaction.getAmount().abs()) != 0 ||
                         (transaction.getBudget() != null &&
                                 !transaction.getBudget().getId().equals(allocation.getBudget().getId()))) {

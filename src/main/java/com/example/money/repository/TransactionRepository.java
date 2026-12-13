@@ -36,6 +36,15 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             """)
     List<Transaction> findWithAllocationsAfterId(@Param("afterId") Long afterId, Pageable page);
 
+    @Query("""
+            SELECT t FROM Transaction t
+            WHERE t.budget IS NULL
+              AND (SELECT COUNT(a.id) FROM TransactionBudgetAllocation a WHERE a.transaction = t) > 1
+              AND EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.description IS NULL)
+            ORDER BY t.id
+            """)
+    List<Transaction> findLegacySplitAllocations(Pageable page);
+
     List<Transaction> findByUserIdAndStatementImportId(String userId, Long statementImportId);
 
     // Retrieve both cash-date and budget-reference matches, including recurring transactions.
@@ -48,6 +57,8 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
               AND (
                   (t.date >= :startTime AND t.date < :endTime)
                   OR (t.referenceDate >= :startDate AND t.referenceDate < :endDate)
+                  OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t
+                             AND a.referenceDate >= :startDate AND a.referenceDate < :endDate)
                   OR (t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                       AND t.spreadStart < :endDate AND t.spreadEnd >= :startDate)
               )
@@ -87,40 +98,30 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime
     );
 
-    // find transactions (+budget, +accounts) of a budget for a given month (based on spread -> reference -> date)
+    // Return the full parent so any displayed child can open the complete edit form.
     @Query("""
-                SELECT t FROM Transaction t
-                JOIN FETCH t.account
-                LEFT JOIN FETCH t.destination
-                LEFT JOIN FETCH t.budget
-                WHERE (t.budget.id = :budgetId OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId))
-                  AND t.userId = :userId
-                  AND t.isDeleted = false
-                  AND (
-                    (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startOfMonthDate AND :endOfMonthDate)
-                    OR (
-                      t.referenceDate IS NULL
-                      AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
-                      AND t.spreadStart <= :endOfMonthDate
-                      AND t.spreadEnd >= :startOfMonthDate
-                    )
-                    OR (
-                      t.referenceDate IS NULL
-                      AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                      AND t.date >= :startOfMonthDateTime
-                      AND t.date < :endOfMonthDateTime
-                    )
-                  )
-            """)
+        SELECT t FROM Transaction t
+        JOIN FETCH t.account LEFT JOIN FETCH t.destination LEFT JOIN FETCH t.budget
+        WHERE t.userId = :userId AND t.isDeleted = false AND (
+          (t.budget.id = :budgetId AND (
+             (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startOfMonthDate AND :endOfMonthDate)
+             OR (t.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+                 AND t.spreadStart <= :endOfMonthDate AND t.spreadEnd >= :startOfMonthDate)
+             OR (t.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+                 AND t.date >= :startOfMonthDateTime AND t.date < :endOfMonthDateTime)
+          )) OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId AND (
+             (a.referenceDate IS NOT NULL AND a.referenceDate BETWEEN :startOfMonthDate AND :endOfMonthDate)
+             OR (a.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+                 AND t.spreadStart <= :endOfMonthDate AND t.spreadEnd >= :startOfMonthDate)
+             OR (a.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+                 AND t.date >= :startOfMonthDateTime AND t.date < :endOfMonthDateTime)
+          ))
+        )
+        """)
     List<Transaction> findByBudgetIdAndUserIdAndDateRange(
-            @Param("budgetId") Long budgetId,
-            @Param("userId") String userId,
-            @Param("startOfMonthDate") LocalDate startOfMonthDate,
-            @Param("endOfMonthDate") LocalDate endOfMonthDate,
-            @Param("startOfMonthDateTime") OffsetDateTime startOfMonthDateTime,
-            @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime
-    );
-
+        @Param("budgetId") Long budgetId, @Param("userId") String userId,
+        @Param("startOfMonthDate") LocalDate startOfMonthDate, @Param("endOfMonthDate") LocalDate endOfMonthDate,
+        @Param("startOfMonthDateTime") OffsetDateTime startOfMonthDateTime, @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime);
 
     //    find transactions of an account from the beginning up to a given date (based on 1o spread 2o date)
     @Query("""
@@ -157,7 +158,8 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                 :query = '' OR
                 LOWER(t.description) LIKE LOWER(CONCAT('%', :query, '%')) OR
                 (t.budget IS NOT NULL AND LOWER(t.budget.name) LIKE LOWER(CONCAT('%', :query, '%'))) OR
-                EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND LOWER(a.budget.name) LIKE LOWER(CONCAT('%', :query, '%')))
+                EXISTS (SELECT a.id FROM TransactionBudgetAllocation a LEFT JOIN a.budget childBudget WHERE a.transaction = t AND
+                    (LOWER(childBudget.name) LIKE LOWER(CONCAT('%', :query, '%')) OR LOWER(a.description) LIKE LOWER(CONCAT('%', :query, '%'))))
               )
             ORDER BY t.date DESC
             """)
@@ -198,64 +200,53 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             """)
     BigDecimal calculateUnpaidBalance(@Param("userId") String userId);
 
-    // sum of paid budgeted transactions in a given period (month)
+    // Single-budget amounts and split allocations are summed independently to avoid double-counting.
     @Query("""
-                SELECT COALESCE(SUM(t.amount), 0)
-                FROM Transaction t
-                WHERE t.userId = :userId
-                  AND t.isDeleted = false
-                  AND t.isPaid = true
-                  AND (t.budget IS NOT NULL OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t))
-                  AND (
-                    (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
-                    OR (
-                      t.referenceDate IS NULL
-                      AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
-                      AND t.spreadStart <= :endDate
-                      AND t.spreadEnd >= :startDate
-                    )
-                    OR (
-                      t.referenceDate IS NULL
-                      AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                      AND t.date BETWEEN :startDateTime AND :endDateTime
-                    )
-                  )
-            """)
-    BigDecimal calculateBudgetedAmountInDateRange(
-            @Param("userId") String userId,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate,
-            @Param("startDateTime") OffsetDateTime startDateTime,
-            @Param("endDateTime") OffsetDateTime endDateTime
-    );
+        SELECT COALESCE(SUM(t.amount), 0) FROM Transaction t
+        WHERE t.userId = :userId AND t.isDeleted = false AND t.isPaid = true AND t.budget IS NOT NULL AND (
+          (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
+          OR (t.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+              AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
+          OR (t.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+              AND t.date BETWEEN :startDateTime AND :endDateTime))
+        """)
+    BigDecimal calculateBudgetedAmountInDateRange(@Param("userId") String userId,
+        @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
+        @Param("startDateTime") OffsetDateTime startDateTime, @Param("endDateTime") OffsetDateTime endDateTime);
 
-    // find transactions of a budget in a given period based on (referenceDate -> spread -> date)
     @Query("""
-                SELECT t FROM Transaction t
-                WHERE (t.budget.id = :budgetId OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId))
-                  AND t.isDeleted = false
-                  AND (
-                    (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
-                    OR (
-                      t.referenceDate IS NULL
-                      AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
-                      AND t.spreadStart <= :endDate
-                      AND t.spreadEnd >= :startDate
-                    )
-                    OR (
-                      t.referenceDate IS NULL
-                      AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                      AND t.date BETWEEN :startDateTime AND :endDateTime
-                    )
-                  )
-            """)
-    List<Transaction> findByBudgetIdAndDateInRange(
-            @Param("budgetId") Long budgetId,
-            @Param("startDate") LocalDate startDate,
-            @Param("endDate") LocalDate endDate,
-            @Param("startDateTime") OffsetDateTime startDateTime,
-            @Param("endDateTime") OffsetDateTime endDateTime
-    );
+        SELECT COALESCE(SUM(CASE WHEN t.amount < 0 THEN -a.amount ELSE a.amount END), 0)
+        FROM TransactionBudgetAllocation a JOIN a.transaction t
+        WHERE t.userId = :userId AND t.isDeleted = false AND t.isPaid = true AND a.budget IS NOT NULL AND (
+          (a.referenceDate IS NOT NULL AND a.referenceDate BETWEEN :startDate AND :endDate)
+          OR (a.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+              AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
+          OR (a.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+              AND t.date BETWEEN :startDateTime AND :endDateTime))
+        """)
+    BigDecimal calculateBudgetedAllocationsInDateRange(@Param("userId") String userId,
+        @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
+        @Param("startDateTime") OffsetDateTime startDateTime, @Param("endDateTime") OffsetDateTime endDateTime);
+
+    @Query("""
+        SELECT t FROM Transaction t WHERE t.isDeleted = false AND (
+          (t.budget.id = :budgetId AND (
+            (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
+            OR (t.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+                AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
+            OR (t.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+                AND t.date BETWEEN :startDateTime AND :endDateTime)))
+          OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId AND (
+            (a.referenceDate IS NOT NULL AND a.referenceDate BETWEEN :startDate AND :endDate)
+            OR (a.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
+                AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
+            OR (a.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
+                AND t.date BETWEEN :startDateTime AND :endDateTime)))
+        )
+        """)
+    List<Transaction> findByBudgetIdAndDateInRange(@Param("budgetId") Long budgetId,
+        @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
+        @Param("startDateTime") OffsetDateTime startDateTime, @Param("endDateTime") OffsetDateTime endDateTime);
 
     // find all transactions of a given month up to a certain date
     @Query("""
