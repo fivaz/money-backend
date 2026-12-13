@@ -148,6 +148,11 @@ public class StatementImportService {
             tx.setAmount("expense".equals(row.kind()) ? amount.negate() : amount);
             tx.setDate(orderedDates.get(key(row.sourceCurrency(), row.reference())));
             tx.setAccount(account); tx.setBudget(row.budgetId() == null ? null : selectedBudgets.get(row.budgetId())); tx.setPaid(true);
+            if (tx.getBudget() != null) {
+                com.example.money.entity.TransactionBudgetAllocation allocation = new com.example.money.entity.TransactionBudgetAllocation();
+                allocation.setTransaction(tx); allocation.setBudget(tx.getBudget()); allocation.setAmount(tx.getAmount().abs());
+                tx.getAllocations().add(allocation);
+            }
             tx.setStatementImportId(batch.getId()); tx.setSourceAccountHash(request.account());
             tx.setSourceCurrency(row.sourceCurrency()); tx.setSourceReference(row.reference());
             tx.setSourceValueDate(row.valueDate()); tx.setSourceOriginalAmount(row.originalAmount());

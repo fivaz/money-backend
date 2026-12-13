@@ -2,6 +2,14 @@ package com.example.money.service;
 
 import com.example.money.entity.Account;
 import com.example.money.entity.Transaction;
+import com.example.money.entity.Budget;
+import com.example.money.entity.TransactionBudgetAllocation;
+import com.example.money.repository.BudgetRepository;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import com.example.money.repository.AccountRepository;
 import com.example.money.repository.TransactionRepository;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +24,80 @@ public class TransactionService {
     private final TransactionRepository transactionRepository;
 
     private final AccountRepository accountRepository;
+    private final BudgetRepository budgetRepository;
+
+    /** Resolve all budget assignments; legacy single-budget requests become one allocation. */
+    public List<TransactionBudgetAllocation> validatedAllocations(Transaction input, String userId, Transaction existing) {
+        List<TransactionBudgetAllocation> requested = input.getAllocations();
+        if ((requested == null || requested.isEmpty()) && !hasBudget(input)) return List.of();
+        if (input.getAmount() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount is required.");
+        if (requested == null || requested.isEmpty()) {
+            Budget budget = resolveBudget(input.getBudget().getId(), userId, existing);
+            TransactionBudgetAllocation part = new TransactionBudgetAllocation();
+            part.setBudget(budget);
+            part.setAmount(input.getAmount().abs());
+            return List.of(part);
+        }
+        if (requested.size() > 100 || (requested.size() > 1 && hasBudget(input))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A split cannot also have a single budget.");
+        }
+        Set<Long> seen = new HashSet<>();
+        BigDecimal total = BigDecimal.ZERO;
+        List<TransactionBudgetAllocation> result = new ArrayList<>();
+        for (TransactionBudgetAllocation part : requested) {
+            if (part == null || part.getBudget() == null || part.getBudget().getId() == null ||
+                    !seen.add(part.getBudget().getId()) || part.getAmount() == null ||
+                    (requested.size() > 1 && (part.getAmount().signum() <= 0 || part.getAmount().stripTrailingZeros().scale() > 0)) ||
+                    part.getAmount().signum() < 0) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Budget allocations must be distinct and split amounts must be positive whole rappen.");
+            }
+            Budget budget = resolveBudget(part.getBudget().getId(), userId, existing);
+            TransactionBudgetAllocation resolved = new TransactionBudgetAllocation();
+            resolved.setBudget(budget);
+            resolved.setAmount(part.getAmount());
+            result.add(resolved);
+            total = total.add(part.getAmount());
+        }
+        if (requested.size() == 1 && hasBudget(input) && !input.getBudget().getId().equals(result.get(0).getBudget().getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Budget and allocation must match.");
+        }
+        if (total.compareTo(input.getAmount().abs()) != 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Allocation amounts must equal the transaction amount.");
+        }
+        return result;
+    }
+
+    private Budget resolveBudget(Long id, String userId, Transaction existing) {
+        Budget budget = budgetRepository.findById(id)
+                .filter(candidate -> userId.equals(candidate.getUserId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid budget."));
+        boolean previouslyAssigned = existing != null &&
+                ((existing.getBudget() != null && id.equals(existing.getBudget().getId())) ||
+                 (existing.getAllocations() != null && existing.getAllocations().stream()
+                         .anyMatch(part -> id.equals(part.getBudget().getId()))));
+        if (budget.isDeleted() && !previouslyAssigned) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid budget.");
+        }
+        return budget;
+    }
+
+    public void replaceAllocations(Transaction target, List<TransactionBudgetAllocation> requested) {
+        List<TransactionBudgetAllocation> existing = target.getAllocations();
+        if (existing == null) { existing = new ArrayList<>(); target.setAllocations(existing); }
+        Set<Long> wanted = new HashSet<>();
+        for (TransactionBudgetAllocation part : requested) wanted.add(part.getBudget().getId());
+        existing.removeIf(part -> !wanted.contains(part.getBudget().getId()));
+        for (TransactionBudgetAllocation part : requested) {
+            TransactionBudgetAllocation match = existing.stream()
+                    .filter(old -> old.getBudget().getId().equals(part.getBudget().getId())).findFirst().orElse(null);
+            if (match == null) {
+                part.setTransaction(target);
+                existing.add(part);
+            } else {
+                match.setAmount(part.getAmount());
+            }
+        }
+    }
 
     public boolean hasBudget(Transaction transaction) {
         return transaction.getBudget() != null && transaction.getBudget().getId() != null;

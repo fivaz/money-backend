@@ -10,11 +10,15 @@ import lombok.Data;
 
 import jakarta.persistence.*;
 import lombok.NoArgsConstructor;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Data
 @Entity
@@ -43,6 +47,24 @@ public class Transaction {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "budget_id")
     private Budget budget;
+
+    @Builder.Default
+    @OneToMany(mappedBy = "transaction", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OrderBy("id ASC")
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private List<TransactionBudgetAllocation> allocations = new ArrayList<>();
+
+    @JsonIgnore
+    public BigDecimal amountForBudget(Long budgetId) {
+        if (allocations != null && !allocations.isEmpty()) {
+            return allocations.stream().filter(a -> a.getBudget().getId().equals(budgetId))
+                    .map(TransactionBudgetAllocation::getAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .multiply(BigDecimal.valueOf(amount.signum()));
+        }
+        return budget != null && budget.getId().equals(budgetId) ? amount : BigDecimal.ZERO;
+    }
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "account_id", nullable = false)

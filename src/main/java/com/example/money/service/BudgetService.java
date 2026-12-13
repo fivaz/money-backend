@@ -79,7 +79,7 @@ public class BudgetService {
         BigDecimal previousTransactionsSum = transactionRepository
                 .findByBudgetIdAndDateInRange(budget.getId(), startDate, endDate, startDateTime, endDateTime)
                 .stream()
-                .map(Transaction::getAmount)
+                .map(transaction -> transaction.amountForBudget(budget.getId()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         int monthsBetween = monthsBetweenInclusive(startDate, targetMonth);

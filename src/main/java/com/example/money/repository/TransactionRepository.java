@@ -26,6 +26,13 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             """)
     List<Transaction> findBudgetSuggestions(@Param("userId") String userId, @Param("names") List<String> names);
 
+    @Query("""
+            SELECT t FROM Transaction t JOIN FETCH t.budget
+            WHERE NOT EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t)
+            ORDER BY t.id
+            """)
+    List<Transaction> findLegacyBudgetedWithoutAllocation(org.springframework.data.domain.Pageable page);
+
     List<Transaction> findByUserIdAndStatementImportId(String userId, Long statementImportId);
 
     // Retrieve both cash-date and budget-reference matches, including recurring transactions.
@@ -83,7 +90,7 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                 JOIN FETCH t.account
                 LEFT JOIN FETCH t.destination
                 LEFT JOIN FETCH t.budget
-                WHERE t.budget.id = :budgetId
+                WHERE (t.budget.id = :budgetId OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId))
                   AND t.userId = :userId
                   AND t.isDeleted = false
                   AND (
@@ -146,7 +153,8 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                 :query IS NULL OR
                 :query = '' OR
                 LOWER(t.description) LIKE LOWER(CONCAT('%', :query, '%')) OR
-                (t.budget IS NOT NULL AND LOWER(t.budget.name) LIKE LOWER(CONCAT('%', :query, '%')))
+                (t.budget IS NOT NULL AND LOWER(t.budget.name) LIKE LOWER(CONCAT('%', :query, '%'))) OR
+                EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND LOWER(a.budget.name) LIKE LOWER(CONCAT('%', :query, '%')))
               )
             ORDER BY t.date DESC
             """)
@@ -194,7 +202,7 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                 WHERE t.userId = :userId
                   AND t.isDeleted = false
                   AND t.isPaid = true
-                  AND t.budget IS NOT NULL
+                  AND (t.budget IS NOT NULL OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t))
                   AND (
                     (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
                     OR (
@@ -221,7 +229,7 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
     // find transactions of a budget in a given period based on (referenceDate -> spread -> date)
     @Query("""
                 SELECT t FROM Transaction t
-                WHERE t.budget.id = :budgetId
+                WHERE (t.budget.id = :budgetId OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId))
                   AND t.isDeleted = false
                   AND (
                     (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)

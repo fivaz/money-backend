@@ -3,6 +3,8 @@ package com.example.money.controller;
 import com.example.money.dto.MonthlyExpenseSummary;
 import com.example.money.entity.Budget;
 import com.example.money.entity.Transaction;
+import com.example.money.entity.TransactionBudgetAllocation;
+import org.springframework.transaction.annotation.Transactional;
 import com.example.money.repository.BudgetRepository;
 import com.example.money.repository.TransactionRepository;
 import com.example.money.service.TransactionService;
@@ -113,30 +115,25 @@ public class TransactionController {
     }
 
     @PostMapping
+    @Transactional
     public ResponseEntity<?> create(@RequestBody Transaction transaction, HttpServletRequest request) {
         String userId = (String) request.getAttribute("firebaseUid");
 
         transaction.setUserId(userId);
         transaction.setId(null);
 
-        // Validate and attach budget if present
-        if (transactionService.hasBudget(transaction)) {
-            Optional<Budget> budgetOpt = budgetRepository.findByIdAndUserIdAndIsDeletedFalse(
-                    transaction.getBudget().getId(), userId
-            );
-            if (budgetOpt.isEmpty()) {
-                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "Invalid budget"));
-            }
-            transaction.setBudget(budgetOpt.get());
-        } else {
-            transaction.setBudget(null);
-        }
+        List<TransactionBudgetAllocation> allocations = transactionService.validatedAllocations(transaction, userId, null);
+        transaction.setAllocations(new java.util.ArrayList<>());
+        transactionService.replaceAllocations(transaction, allocations);
+
+        transaction.setBudget(allocations.size() == 1 ? allocations.get(0).getBudget() : null);
 
         Transaction saved = transactionService.saveTransactionWithAccountChecks(transaction, userId);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
     @PutMapping("/{id}")
+    @Transactional
     public ResponseEntity<?> update(@PathVariable Long id,
                                     @RequestBody Transaction updated,
                                     HttpServletRequest request) {
@@ -156,20 +153,7 @@ public class TransactionController {
                     .body(Map.of("message", "Unauthorized or deleted transaction."));
         }
 
-        // Validate budget
-        if (transactionService.hasBudget(updated)) {
-            Optional<Budget> budgetOpt = budgetRepository.findByIdAndUserIdAndIsDeletedFalse(
-                    updated.getBudget().getId(), userId
-            );
-            if (budgetOpt.isEmpty()) {
-                return ResponseEntity
-                        .status(HttpStatus.FORBIDDEN)
-                        .body(Map.of("message", "Invalid budget"));
-            }
-            tx.setBudget(budgetOpt.get());
-        } else {
-            tx.setBudget(null);
-        }
+        List<TransactionBudgetAllocation> allocations = transactionService.validatedAllocations(updated, userId, tx);
 
         // Validate account
         if (transactionService.doesNotOwnAccount(updated.getAccount(), userId)) {
@@ -185,8 +169,10 @@ public class TransactionController {
                     .body(Map.of("message", "Invalid destination account"));
         }
 
-        // Apply updates to transaction
+        // Apply updates to transaction only after all validation succeeds.
+        tx.setBudget(allocations.size() == 1 ? allocations.get(0).getBudget() : null);
         transactionService.copyUpdatableFields(updated, tx);
+        transactionService.replaceAllocations(tx, allocations);
 
         Transaction saved = transactionRepository.save(tx);
         return ResponseEntity.ok(saved);
