@@ -1,6 +1,10 @@
 package com.example.money.controller;
 
 import com.example.money.dto.BudgetDetailsDTO;
+import com.example.money.dto.BudgetMonthlyAmountDTO;
+import com.example.money.dto.BudgetWriteDTO;
+import org.springframework.transaction.annotation.Transactional;
+import java.math.BigDecimal;
 import com.example.money.entity.Budget;
 import com.example.money.entity.Transaction;
 import com.example.money.repository.BudgetRepository;
@@ -10,11 +14,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.*;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/budgets")
@@ -43,7 +47,13 @@ public class BudgetController {
         LocalDate lastDay = targetMonth.atEndOfMonth();
 
         List<Budget> budgets = budgetRepository.findBudgetsByUserIdWithinDateRangeSortOrderAsc(userId, firstDay, lastDay);
-        return ResponseEntity.ok(budgets);
+        return ResponseEntity.ok(detailsForMonth(budgets, targetMonth, false));
+    }
+
+    private List<BudgetDetailsDTO> detailsForMonth(List<Budget> budgets, YearMonth month, boolean withCarryOver) {
+        Map<Long, List<BudgetMonthlyAmountDTO>> changes = budgetService.loadMonthlyAmounts(budgets);
+        return budgets.stream().map(budget -> budgetService.buildBudgetDetails(
+                budget, month, changes.getOrDefault(budget.getId(), List.of()), withCarryOver)).toList();
     }
 
     // TODO rename BudgetWithDetails to RolloverBudget
@@ -64,12 +74,7 @@ public class BudgetController {
         List<Budget> budgets = budgetRepository
                 .findBudgetsByUserIdWithinDateRangeSortOrderAsc(userId, firstDay, lastDay);
 
-        List<BudgetDetailsDTO> details = budgets.stream()
-                .filter(budget -> !budget.isDeleted())
-                .map(budget -> budgetService.buildBudgetDetails(budget, targetMonth))
-                .collect(Collectors.toList());
-
-        return ResponseEntity.ok(details);
+        return ResponseEntity.ok(detailsForMonth(budgets, targetMonth, true));
     }
 
     @GetMapping("/{id}/transactions")
@@ -116,24 +121,28 @@ public class BudgetController {
     }
 
     @PostMapping
-    public ResponseEntity<?> create(@RequestBody Budget budget, HttpServletRequest request) {
+    @Transactional
+    public ResponseEntity<?> create(@RequestBody BudgetWriteDTO input, @RequestParam(required = false) LocalDate asOf, HttpServletRequest request) {
         String userId = (String) request.getAttribute("firebaseUid");
 
-        try {
-            budget.setId(null);
-            budget.setUserId(userId);
-            // New items appear at the end, matching the frontend's insertion position.
-            Integer highest = budgetRepository.findHighestSortOrder(userId);
-            budget.setSortOrder(highest == null ? 0 : Math.addExact(highest, 1));
-            Budget saved = budgetRepository.save(budget);
-            return ResponseEntity.status(HttpStatus.CREATED).body(saved);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", "Failed to create budget: " + e.getMessage()));
-        }
+        BigDecimal baseline = input.getBaseAmount() != null ? input.getBaseAmount() : input.getAmount();
+        budgetService.validateAmounts(baseline, input.getMonthlyAmounts());
+        Budget budget = input.toBudget();
+        budget.setAmount(baseline);
+        budget.setId(null);
+        budget.setUserId(userId);
+        // New items appear at the end, matching the frontend's insertion position.
+        Integer highest = budgetRepository.findHighestSortOrder(userId);
+        budget.setSortOrder(highest == null ? 0 : Math.addExact(highest, 1));
+        Budget saved = budgetRepository.save(budget);
+        budgetService.replaceMonthlyAmounts(saved, input.getMonthlyAmounts());
+        YearMonth month = YearMonth.from(asOf != null ? asOf : LocalDate.now());
+        return ResponseEntity.status(HttpStatus.CREATED).body(detailsForMonth(List.of(saved), month, true).get(0));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<?> update(@PathVariable Long id, @RequestBody Budget updated, HttpServletRequest request) {
+    @Transactional
+    public ResponseEntity<?> update(@PathVariable Long id, @RequestBody BudgetWriteDTO updated, @RequestParam(required = false) LocalDate asOf, HttpServletRequest request) {
         String userId = (String) request.getAttribute("firebaseUid");
 
         Optional<Budget> optional = budgetRepository.findById(id);
@@ -146,9 +155,16 @@ public class BudgetController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "Unauthorized or deleted budget."));
         }
 
+        BigDecimal baseline = updated.getBaseAmount() != null ? updated.getBaseAmount() : updated.getAmount();
+        if (updated.getBaseAmount() == null && updated.getMonthlyAmounts() == null
+                && baseline != null && budget.getAmount() != null && baseline.compareTo(budget.getAmount()) != 0
+                && !budgetService.loadMonthlyAmounts(List.of(budget)).getOrDefault(budget.getId(), List.of()).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This budget has monthly changes. Refresh the app before changing its amount.");
+        }
+        budgetService.validateAmounts(baseline, updated.getMonthlyAmounts());
         budget.setName(updated.getName());
         budget.setSortOrder(updated.getSortOrder());
-        budget.setAmount(updated.getAmount());
+        budget.setAmount(baseline);
         budget.setIcon(updated.getIcon());
         budget.setParent(updated.getParent());
         budget.setStartAt(updated.getStartAt());
@@ -156,7 +172,9 @@ public class BudgetController {
         budget.setAccumulative(updated.isAccumulative());
 
         Budget saved = budgetRepository.save(budget);
-        return ResponseEntity.ok(saved);
+        budgetService.replaceMonthlyAmounts(saved, updated.getMonthlyAmounts());
+        YearMonth month = YearMonth.from(asOf != null ? asOf : LocalDate.now());
+        return ResponseEntity.ok(detailsForMonth(List.of(saved), month, true).get(0));
     }
 
     @PutMapping("/reorder")

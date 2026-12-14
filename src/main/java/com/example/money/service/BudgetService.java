@@ -1,6 +1,13 @@
 package com.example.money.service;
 
 import com.example.money.dto.BudgetDetailsDTO;
+import com.example.money.dto.BudgetMonthlyAmountDTO;
+import com.example.money.entity.BudgetMonthlyAmount;
+import com.example.money.repository.BudgetMonthlyAmountRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.*;
+import java.util.stream.Collectors;
 import com.example.money.entity.Budget;
 import com.example.money.entity.Transaction;
 import com.example.money.repository.TransactionRepository;
@@ -19,8 +26,64 @@ public class BudgetService {
 
     private final TransactionRepository transactionRepository;
 
-    public BudgetService(TransactionRepository transactionRepository) {
+    private final BudgetMonthlyAmountRepository monthlyAmountRepository;
+
+    public BudgetService(TransactionRepository transactionRepository, BudgetMonthlyAmountRepository monthlyAmountRepository) {
         this.transactionRepository = transactionRepository;
+        this.monthlyAmountRepository = monthlyAmountRepository;
+    }
+
+    public Map<Long, List<BudgetMonthlyAmountDTO>> loadMonthlyAmounts(List<Budget> budgets) {
+        if (budgets.isEmpty()) return Map.of();
+        return monthlyAmountRepository.findByBudgetIdIn(budgets.stream().map(Budget::getId).toList()).stream()
+                .filter(change -> !change.isDeleted())
+                .collect(Collectors.groupingBy(change -> change.getBudget().getId(), Collectors.mapping(
+                        change -> new BudgetMonthlyAmountDTO(change.getEffectiveMonth(), change.getAmount()), Collectors.toList())));
+    }
+
+    public void validateAmounts(BigDecimal baseAmount, List<BudgetMonthlyAmountDTO> changes) {
+        validateAmount(baseAmount);
+        if (changes == null) return;
+        Set<LocalDate> months = new HashSet<>();
+        for (BudgetMonthlyAmountDTO change : changes) {
+            if (change == null || change.effectiveMonth() == null || change.effectiveMonth().getDayOfMonth() != 1 || !months.add(change.effectiveMonth()))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Monthly changes must have unique first-of-month dates.");
+            validateAmount(change.amount());
+        }
+    }
+
+    private void validateAmount(BigDecimal amount) {
+        if (amount == null || amount.signum() < 0 || amount.stripTrailingZeros().scale() > 0 || amount.precision() > 15)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Budget amounts must be non-negative whole rappen.");
+    }
+
+    // Reuse soft-deleted rows so the unique budget/month constraint remains valid.
+    public void replaceMonthlyAmounts(Budget budget, List<BudgetMonthlyAmountDTO> changes) {
+        if (changes == null) return; // Older clients leave the schedule untouched.
+        List<BudgetMonthlyAmount> existing = monthlyAmountRepository.findByBudgetId(budget.getId());
+        Map<LocalDate, BudgetMonthlyAmount> byMonth = existing.stream().collect(Collectors.toMap(BudgetMonthlyAmount::getEffectiveMonth, c -> c));
+        existing.forEach(change -> change.setDeleted(true));
+        for (BudgetMonthlyAmountDTO incoming : changes) {
+            BudgetMonthlyAmount change = byMonth.get(incoming.effectiveMonth());
+            if (change == null) {
+                change = new BudgetMonthlyAmount();
+                change.setBudget(budget);
+                change.setEffectiveMonth(incoming.effectiveMonth());
+                existing.add(change);
+            }
+            change.setAmount(incoming.amount());
+            change.setDeleted(false);
+        }
+        monthlyAmountRepository.saveAll(existing);
+    }
+
+    public BigDecimal effectiveAmount(BigDecimal baseline, List<BudgetMonthlyAmountDTO> changes, YearMonth month) {
+        BigDecimal amount = baseline == null ? BigDecimal.ZERO : baseline;
+        for (BudgetMonthlyAmountDTO change : changes.stream().sorted(Comparator.comparing(BudgetMonthlyAmountDTO::effectiveMonth)).toList()) {
+            if (YearMonth.from(change.effectiveMonth()).isAfter(month)) break;
+            amount = change.amount();
+        }
+        return amount;
     }
 
     public static BudgetDetailsDTO getDTO(Budget budget) {
@@ -38,13 +101,13 @@ public class BudgetService {
         return budgetDTO;
     }
 
-    public BudgetDetailsDTO buildBudgetDetails(Budget budget, YearMonth targetMonth) {
+    public BudgetDetailsDTO buildBudgetDetails(Budget budget, YearMonth targetMonth, List<BudgetMonthlyAmountDTO> changes, boolean withCarryOver) {
         BudgetDetailsDTO dto = getDTO(budget);
         dto.setParent(getParentDTO(budget));
-
-        BigDecimal accumulativeAmount = computeAccumulativeAmount(budget, targetMonth);
-        dto.setAccumulativeAmount(accumulativeAmount);
-
+        dto.setBaseAmount(budget.getAmount() == null ? BigDecimal.ZERO : budget.getAmount());
+        dto.setMonthlyAmounts(changes.stream().sorted(Comparator.comparing(BudgetMonthlyAmountDTO::effectiveMonth)).toList());
+        dto.setAmount(effectiveAmount(budget.getAmount(), changes, targetMonth));
+        if (withCarryOver) dto.setAccumulativeAmount(computeAccumulativeAmount(budget, targetMonth, changes));
         return dto;
     }
 
@@ -61,7 +124,7 @@ public class BudgetService {
         return (int) ChronoUnit.MONTHS.between(startMonth, endMonth);
     }
 
-    private BigDecimal computeAccumulativeAmount(Budget budget, YearMonth targetMonth) {
+    private BigDecimal computeAccumulativeAmount(Budget budget, YearMonth targetMonth, List<BudgetMonthlyAmountDTO> changes) {
         if (!budget.isAccumulative()) {
             return BigDecimal.ZERO;
         }
@@ -82,11 +145,20 @@ public class BudgetService {
                 .map(transaction -> amountForBudgetInRange(transaction, budget.getId(), startDate, endDate, startDateTime, endDateTime))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        int monthsBetween = monthsBetweenInclusive(startDate, targetMonth);
-
-        return budget.getAmount()
-                .multiply(BigDecimal.valueOf(monthsBetween))
-                .add(previousTransactionsSum);
+        YearMonth startMonth = YearMonth.from(startDate);
+        YearMonth cursor = startMonth;
+        BigDecimal active = effectiveAmount(budget.getAmount(), changes, cursor);
+        BigDecimal total = BigDecimal.ZERO;
+        for (BudgetMonthlyAmountDTO change : changes.stream().sorted(Comparator.comparing(BudgetMonthlyAmountDTO::effectiveMonth)).toList()) {
+            YearMonth month = YearMonth.from(change.effectiveMonth());
+            if (!month.isAfter(startMonth)) continue;
+            if (!month.isBefore(targetMonth)) break;
+            total = total.add(active.multiply(BigDecimal.valueOf(ChronoUnit.MONTHS.between(cursor, month))));
+            cursor = month;
+            active = change.amount();
+        }
+        total = total.add(active.multiply(BigDecimal.valueOf(ChronoUnit.MONTHS.between(cursor, targetMonth))));
+        return total.add(previousTransactionsSum);
     }
     private BigDecimal amountForBudgetInRange(Transaction transaction, Long budgetId, LocalDate start, LocalDate end,
                                                OffsetDateTime startTime, OffsetDateTime endTime) {

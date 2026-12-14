@@ -8,6 +8,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 public// Prevent infinite recursion in parent serialization
@@ -24,6 +25,11 @@ class BudgetDetailsDTO {
 
     private BigDecimal amount;
 
+    private BigDecimal baseAmount;
+
+    private List<BudgetMonthlyAmountDTO> monthlyAmounts;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private BigDecimal accumulativeAmount;
 
     private String icon;
