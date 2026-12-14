@@ -134,15 +134,15 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                   AND t.isPaid = true
                   AND t.isDeleted = false
                   AND (
-                      (t.spreadStart IS NOT NULL AND t.spreadStart <= :endOfMonthDate)
+                      (t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL AND t.spreadStart <= :endOfMonthDate)
                       OR
-                      (t.spreadStart IS NULL AND t.date <= :endOfMonthDateTime)
+                      ((t.spreadStart IS NULL OR t.spreadEnd IS NULL) AND t.date < :endExclusiveTime)
                   )
             """)
     List<Transaction> findUpToMonthAndYearPaidTransactions(
             @Param("accountId") Long accountId,
             @Param("userId") String userId,
-            @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime,
+            @Param("endExclusiveTime") OffsetDateTime endExclusiveTime,
             @Param("endOfMonthDate") LocalDate endOfMonthDate
     );
 

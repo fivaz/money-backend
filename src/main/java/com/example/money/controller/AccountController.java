@@ -92,16 +92,19 @@ public class AccountController {
         // Parse asOf into a LocalDate using the user's timezone
         LocalDate asOfDate = LocalDate.parse(asOf); // format: YYYY-MM-DD
 
-        // Build an OffsetDateTime at 23:59:59 of the asOf day
+        // Include the entire selected day, including fractional seconds.
         OffsetDateTime asOfDateTime = asOfDate
-                .atTime(LocalTime.of(23, 59, 59))
+                .atTime(LocalTime.MAX)
                 .atZone(zoneId)
                 .toOffsetDateTime();
 
+        // An exclusive next-day boundary includes fractional seconds without rounding
+        // the final instant of the day up to midnight in the database driver.
+        OffsetDateTime nextDay = asOfDate.plusDays(1).atStartOfDay(zoneId).toOffsetDateTime();
         List<Transaction> transactions = transactionRepository.findUpToMonthAndYearPaidTransactions(
                 id,
                 userId,
-                asOfDateTime,
+                nextDay,
                 asOfDate
         );
 

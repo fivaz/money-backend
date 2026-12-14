@@ -20,6 +20,10 @@ public class AccountService {
     }
 
     private BigDecimal calculateTransactionAmount(Transaction t, Long accountId, OffsetDateTime asOfDateTime) {
+        // A transfer from an account to itself has no effect on that account's balance.
+        if (t.getDestination() != null && t.getAccount().getId().equals(accountId)
+                && t.getDestination().getId().equals(accountId)) return BigDecimal.ZERO;
+
         boolean isIncomingTransfer = t.getDestination() != null
                 && t.getDestination().getId().equals(accountId);
 
@@ -29,7 +33,8 @@ public class AccountService {
             amount = calculateSpreadAmount(t, asOfDateTime);
         }
 
-        return isIncomingTransfer ? amount.abs() : amount;
+        if (t.getDestination() != null) return isIncomingTransfer ? amount.abs() : amount.abs().negate();
+        return amount;
     }
 
     private boolean isSpreadTransaction(Transaction t) {
