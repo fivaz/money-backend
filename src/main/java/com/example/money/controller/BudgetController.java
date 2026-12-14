@@ -10,6 +10,7 @@ import com.example.money.entity.Transaction;
 import com.example.money.repository.BudgetRepository;
 import com.example.money.repository.TransactionRepository;
 import com.example.money.service.BudgetService;
+import com.example.money.service.BudgetTagService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -30,6 +31,8 @@ public class BudgetController {
     private final TransactionRepository transactionRepository;
 
     private final BudgetService budgetService;
+
+    private final BudgetTagService budgetTagService;
 
     @GetMapping
     public ResponseEntity<?> getByDate(
@@ -136,6 +139,7 @@ public class BudgetController {
         budget.setSortOrder(highest == null ? 0 : Math.addExact(highest, 1));
         Budget saved = budgetRepository.save(budget);
         budgetService.replaceMonthlyAmounts(saved, input.getMonthlyAmounts());
+        budgetTagService.replace(saved, userId, input.getTagIds());
         YearMonth month = YearMonth.from(asOf != null ? asOf : LocalDate.now());
         return ResponseEntity.status(HttpStatus.CREATED).body(detailsForMonth(List.of(saved), month, true).get(0));
     }
@@ -173,6 +177,7 @@ public class BudgetController {
 
         Budget saved = budgetRepository.save(budget);
         budgetService.replaceMonthlyAmounts(saved, updated.getMonthlyAmounts());
+        budgetTagService.replace(saved, userId, updated.getTagIds());
         YearMonth month = YearMonth.from(asOf != null ? asOf : LocalDate.now());
         return ResponseEntity.ok(detailsForMonth(List.of(saved), month, true).get(0));
     }

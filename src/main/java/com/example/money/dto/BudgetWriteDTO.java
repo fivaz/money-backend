@@ -14,6 +14,7 @@ public class BudgetWriteDTO {
     private BigDecimal amount;
     private BigDecimal baseAmount;
     private List<BudgetMonthlyAmountDTO> monthlyAmounts;
+    private List<Long> tagIds;
     private String icon;
     private LocalDate startAt;
     private LocalDate endAt;
