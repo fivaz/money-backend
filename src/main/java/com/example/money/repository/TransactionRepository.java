@@ -151,6 +151,7 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
             SELECT t FROM Transaction t
             LEFT JOIN FETCH t.budget
             LEFT JOIN FETCH t.account
+            LEFT JOIN FETCH t.destination
             WHERE t.userId = :userId
               AND t.isDeleted = false
               AND (
