@@ -229,24 +229,33 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
         @Param("startDateTime") OffsetDateTime startDateTime, @Param("endDateTime") OffsetDateTime endDateTime);
 
     @Query("""
-        SELECT t FROM Transaction t WHERE t.isDeleted = false AND (
+        SELECT t FROM Transaction t WHERE t.userId = :userId AND t.isDeleted = false AND t.isPaid = true AND (
           (t.budget.id = :budgetId AND (
             (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
             OR (t.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                 AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
             OR (t.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                AND t.date BETWEEN :startDateTime AND :endDateTime)))
+                AND t.date >= :startDateTime AND t.date < :endExclusiveTime)))
           OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId AND (
             (a.referenceDate IS NOT NULL AND a.referenceDate BETWEEN :startDate AND :endDate)
             OR (a.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                 AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
             OR (a.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                AND t.date BETWEEN :startDateTime AND :endDateTime)))
+                AND t.date >= :startDateTime AND t.date < :endExclusiveTime)))
         )
         """)
-    List<Transaction> findByBudgetIdAndDateInRange(@Param("budgetId") Long budgetId,
+    List<Transaction> findByBudgetIdAndDateInRange(@Param("budgetId") Long budgetId, @Param("userId") String userId,
         @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
-        @Param("startDateTime") OffsetDateTime startDateTime, @Param("endDateTime") OffsetDateTime endDateTime);
+        @Param("startDateTime") OffsetDateTime startDateTime, @Param("endExclusiveTime") OffsetDateTime endExclusiveTime);
+
+    // Project only the dates needed to infer the first budget month, including split parts.
+    @Query("""
+        SELECT t.date, t.referenceDate, t.spreadStart, t.spreadEnd, a.id, a.referenceDate
+        FROM Transaction t LEFT JOIN t.allocations a ON a.budget.id = :budgetId
+        WHERE t.userId = :userId AND t.isDeleted = false
+          AND (t.budget.id = :budgetId OR a.id IS NOT NULL)
+        """)
+    List<Object[]> findBudgetStartCandidates(@Param("budgetId") Long budgetId, @Param("userId") String userId);
 
     // find all transactions of a given month up to a certain date
     @Query("""

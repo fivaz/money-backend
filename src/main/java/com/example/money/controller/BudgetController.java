@@ -50,13 +50,13 @@ public class BudgetController {
         LocalDate lastDay = targetMonth.atEndOfMonth();
 
         List<Budget> budgets = budgetRepository.findBudgetsByUserIdWithinDateRangeSortOrderAsc(userId, firstDay, lastDay);
-        return ResponseEntity.ok(detailsForMonth(budgets, targetMonth, false));
+        return ResponseEntity.ok(detailsForMonth(budgets, targetMonth, false, zoneId));
     }
 
-    private List<BudgetDetailsDTO> detailsForMonth(List<Budget> budgets, YearMonth month, boolean withCarryOver) {
+    private List<BudgetDetailsDTO> detailsForMonth(List<Budget> budgets, YearMonth month, boolean withCarryOver, ZoneId timezone) {
         Map<Long, List<BudgetMonthlyAmountDTO>> changes = budgetService.loadMonthlyAmounts(budgets);
         return budgets.stream().map(budget -> budgetService.buildBudgetDetails(
-                budget, month, changes.getOrDefault(budget.getId(), List.of()), withCarryOver)).toList();
+                budget, month, changes.getOrDefault(budget.getId(), List.of()), withCarryOver, timezone)).toList();
     }
 
     // TODO rename BudgetWithDetails to RolloverBudget
@@ -65,6 +65,7 @@ public class BudgetController {
     @GetMapping("/with-carry-over")
     public ResponseEntity<?> getByDateWithDetails(
             @RequestParam String asOf,
+            @RequestHeader(value = "X-User-Timezone", defaultValue = "UTC") String timezone,
             HttpServletRequest request) {
 
         String userId = (String) request.getAttribute("firebaseUid");
@@ -77,7 +78,7 @@ public class BudgetController {
         List<Budget> budgets = budgetRepository
                 .findBudgetsByUserIdWithinDateRangeSortOrderAsc(userId, firstDay, lastDay);
 
-        return ResponseEntity.ok(detailsForMonth(budgets, targetMonth, true));
+        return ResponseEntity.ok(detailsForMonth(budgets, targetMonth, true, ZoneId.of(timezone)));
     }
 
     @GetMapping("/{id}/transactions")
@@ -125,7 +126,7 @@ public class BudgetController {
 
     @PostMapping
     @Transactional
-    public ResponseEntity<?> create(@RequestBody BudgetWriteDTO input, @RequestParam(required = false) LocalDate asOf, HttpServletRequest request) {
+    public ResponseEntity<?> create(@RequestBody BudgetWriteDTO input, @RequestParam(required = false) LocalDate asOf, @RequestHeader(value = "X-User-Timezone", defaultValue = "UTC") String timezone, HttpServletRequest request) {
         String userId = (String) request.getAttribute("firebaseUid");
 
         BigDecimal baseline = input.getBaseAmount() != null ? input.getBaseAmount() : input.getAmount();
@@ -141,12 +142,12 @@ public class BudgetController {
         budgetService.replaceMonthlyAmounts(saved, input.getMonthlyAmounts());
         budgetTagService.replace(saved, userId, input.getTagIds());
         YearMonth month = YearMonth.from(asOf != null ? asOf : LocalDate.now());
-        return ResponseEntity.status(HttpStatus.CREATED).body(detailsForMonth(List.of(saved), month, true).get(0));
+        return ResponseEntity.status(HttpStatus.CREATED).body(detailsForMonth(List.of(saved), month, true, ZoneId.of(timezone)).get(0));
     }
 
     @PutMapping("/{id}")
     @Transactional
-    public ResponseEntity<?> update(@PathVariable Long id, @RequestBody BudgetWriteDTO updated, @RequestParam(required = false) LocalDate asOf, HttpServletRequest request) {
+    public ResponseEntity<?> update(@PathVariable Long id, @RequestBody BudgetWriteDTO updated, @RequestParam(required = false) LocalDate asOf, @RequestHeader(value = "X-User-Timezone", defaultValue = "UTC") String timezone, HttpServletRequest request) {
         String userId = (String) request.getAttribute("firebaseUid");
 
         Optional<Budget> optional = budgetRepository.findById(id);
@@ -179,7 +180,7 @@ public class BudgetController {
         budgetService.replaceMonthlyAmounts(saved, updated.getMonthlyAmounts());
         budgetTagService.replace(saved, userId, updated.getTagIds());
         YearMonth month = YearMonth.from(asOf != null ? asOf : LocalDate.now());
-        return ResponseEntity.ok(detailsForMonth(List.of(saved), month, true).get(0));
+        return ResponseEntity.ok(detailsForMonth(List.of(saved), month, true, ZoneId.of(timezone)).get(0));
     }
 
     @PutMapping("/reorder")

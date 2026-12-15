@@ -15,11 +15,10 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 
 @Service
 public class BudgetService {
@@ -101,13 +100,13 @@ public class BudgetService {
         return budgetDTO;
     }
 
-    public BudgetDetailsDTO buildBudgetDetails(Budget budget, YearMonth targetMonth, List<BudgetMonthlyAmountDTO> changes, boolean withCarryOver) {
+    public BudgetDetailsDTO buildBudgetDetails(Budget budget, YearMonth targetMonth, List<BudgetMonthlyAmountDTO> changes, boolean withCarryOver, ZoneId timezone) {
         BudgetDetailsDTO dto = getDTO(budget);
         dto.setParent(getParentDTO(budget));
         dto.setBaseAmount(budget.getAmount() == null ? BigDecimal.ZERO : budget.getAmount());
         dto.setMonthlyAmounts(changes.stream().sorted(Comparator.comparing(BudgetMonthlyAmountDTO::effectiveMonth)).toList());
         dto.setAmount(effectiveAmount(budget.getAmount(), changes, targetMonth));
-        if (withCarryOver) dto.setAccumulativeAmount(computeAccumulativeAmount(budget, targetMonth, changes));
+        if (withCarryOver) dto.setAccumulativeAmount(computeAccumulativeAmount(budget, targetMonth, changes, timezone));
         return dto;
     }
 
@@ -124,25 +123,25 @@ public class BudgetService {
         return (int) ChronoUnit.MONTHS.between(startMonth, endMonth);
     }
 
-    private BigDecimal computeAccumulativeAmount(Budget budget, YearMonth targetMonth, List<BudgetMonthlyAmountDTO> changes) {
+    private BigDecimal computeAccumulativeAmount(Budget budget, YearMonth targetMonth, List<BudgetMonthlyAmountDTO> changes, ZoneId timezone) {
         if (!budget.isAccumulative()) {
             return BigDecimal.ZERO;
         }
 
-        LocalDate startDate = budget.getStartAt();
+        LocalDate startDate = budget.getStartAt() != null ? budget.getStartAt() : firstTransactionMonth(budget, timezone);
         if (startDate == null || !YearMonth.from(startDate).isBefore(targetMonth)) {
             return BigDecimal.ZERO;
         }
 
         LocalDate endDate = targetMonth.minusMonths(1).atEndOfMonth();
 
-        OffsetDateTime startDateTime = startDate.atStartOfDay().atOffset(ZoneOffset.UTC);
-        OffsetDateTime endDateTime = endDate.atTime(LocalTime.MAX).atOffset(ZoneOffset.UTC);
+        OffsetDateTime startDateTime = startDate.atStartOfDay(timezone).toOffsetDateTime();
+        OffsetDateTime endExclusiveTime = endDate.plusDays(1).atStartOfDay(timezone).toOffsetDateTime();
 
         BigDecimal previousTransactionsSum = transactionRepository
-                .findByBudgetIdAndDateInRange(budget.getId(), startDate, endDate, startDateTime, endDateTime)
+                .findByBudgetIdAndDateInRange(budget.getId(), budget.getUserId(), startDate, endDate, startDateTime, endExclusiveTime)
                 .stream()
-                .map(transaction -> amountForBudgetInRange(transaction, budget.getId(), startDate, endDate, startDateTime, endDateTime))
+                .map(transaction -> amountForBudgetInRange(transaction, budget.getId(), startDate, endDate, startDateTime, endExclusiveTime))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         YearMonth startMonth = YearMonth.from(startDate);
@@ -160,20 +159,56 @@ public class BudgetService {
         total = total.add(active.multiply(BigDecimal.valueOf(ChronoUnit.MONTHS.between(cursor, targetMonth))));
         return total.add(previousTransactionsSum);
     }
+    /** A budget without an explicit start begins in its first attributed transaction month. */
+    private LocalDate firstTransactionMonth(Budget budget, ZoneId timezone) {
+        return transactionRepository.findBudgetStartCandidates(budget.getId(), budget.getUserId()).stream()
+                .map(row -> {
+                    OffsetDateTime date = (OffsetDateTime) row[0];
+                    LocalDate transactionReference = (LocalDate) row[1];
+                    LocalDate spreadStart = (LocalDate) row[2];
+                    LocalDate spreadEnd = (LocalDate) row[3];
+                    boolean splitPart = row[4] != null;
+                    LocalDate reference = splitPart ? (LocalDate) row[5] : transactionReference;
+                    if (reference != null) return reference;
+                    if (spreadStart != null && spreadEnd != null) return spreadStart;
+                    return date.atZoneSameInstant(timezone).toLocalDate();
+                })
+                .min(LocalDate::compareTo)
+                .map(date -> YearMonth.from(date).atDay(1))
+                .orElse(null);
+    }
+
     private BigDecimal amountForBudgetInRange(Transaction transaction, Long budgetId, LocalDate start, LocalDate end,
-                                               OffsetDateTime startTime, OffsetDateTime endTime) {
-        if (transaction.getAllocations() == null || transaction.getAllocations().isEmpty()) return transaction.amountForBudget(budgetId);
+                                               OffsetDateTime startTime, OffsetDateTime endExclusiveTime) {
+        if (transaction.getAllocations() == null || transaction.getAllocations().isEmpty()) {
+            long occurrences = transaction.getReferenceDate() != null ? 1 : occurrencesInRange(transaction, start, end);
+            return transaction.amountForBudget(budgetId).multiply(BigDecimal.valueOf(occurrences));
+        }
         return transaction.getAllocations().stream()
                 .filter(part -> part.getBudget() != null && budgetId.equals(part.getBudget().getId()))
-                .filter(part -> {
+                .map(part -> {
                     LocalDate reference = part.getReferenceDate();
-                    if (reference != null) return !reference.isBefore(start) && !reference.isAfter(end);
-                    if (transaction.getSpreadStart() != null && transaction.getSpreadEnd() != null)
-                        return !transaction.getSpreadStart().isAfter(end) && !transaction.getSpreadEnd().isBefore(start);
-                    return !transaction.getDate().isBefore(startTime) && !transaction.getDate().isAfter(endTime);
+                    long occurrences;
+                    if (reference != null) {
+                        occurrences = !reference.isBefore(start) && !reference.isAfter(end) ? 1 : 0;
+                    } else if (transaction.getSpreadStart() != null && transaction.getSpreadEnd() != null) {
+                        occurrences = occurrencesInRange(transaction, start, end);
+                    } else {
+                        occurrences = !transaction.getDate().isBefore(startTime) && transaction.getDate().isBefore(endExclusiveTime) ? 1 : 0;
+                    }
+                    return part.getAmount().multiply(BigDecimal.valueOf(transaction.getAmount().signum() * occurrences));
                 })
-                .map(part -> part.getAmount().multiply(BigDecimal.valueOf(transaction.getAmount().signum())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    /** The budget page counts each recurring transaction once per overlapping budget month. */
+    private long occurrencesInRange(Transaction transaction, LocalDate start, LocalDate end) {
+        LocalDate spreadStart = transaction.getSpreadStart();
+        LocalDate spreadEnd = transaction.getSpreadEnd();
+        if (spreadStart == null || spreadEnd == null) return 1;
+        if (spreadStart.isAfter(end) || spreadEnd.isBefore(start)) return 0;
+        YearMonth first = YearMonth.from(spreadStart.isAfter(start) ? spreadStart : start);
+        YearMonth last = YearMonth.from(spreadEnd.isBefore(end) ? spreadEnd : end);
+        return Math.max(0, ChronoUnit.MONTHS.between(first, last) + 1);
+    }
 }
