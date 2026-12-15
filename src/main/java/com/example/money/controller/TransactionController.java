@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.example.money.repository.BudgetRepository;
 import com.example.money.repository.TransactionRepository;
 import com.example.money.service.TransactionService;
+import com.example.money.service.TransactionTagService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -32,6 +33,8 @@ public class TransactionController {
     private final BudgetRepository budgetRepository;
 
     private final TransactionService transactionService;
+
+    private final TransactionTagService transactionTagService;
 
     @GetMapping("/search")
     public ResponseEntity<Page<Transaction>> searchTransactions(
@@ -128,6 +131,7 @@ public class TransactionController {
         transaction.setBudget(assignment.budget());
         if (assignment.allocations().size() > 1) transaction.setReferenceDate(null);
 
+        transactionTagService.replace(transaction, userId, transaction.getRequestedTagIds());
         Transaction saved = transactionService.saveTransactionWithAccountChecks(transaction, userId);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
@@ -174,6 +178,7 @@ public class TransactionController {
         transactionService.copyUpdatableFields(updated, tx);
         if (assignment.allocations().size() > 1) tx.setReferenceDate(null);
         transactionService.replaceAllocations(tx, assignment.allocations());
+        transactionTagService.replace(tx, userId, updated.getRequestedTagIds());
 
         Transaction saved = transactionRepository.save(tx);
         return ResponseEntity.ok(saved);

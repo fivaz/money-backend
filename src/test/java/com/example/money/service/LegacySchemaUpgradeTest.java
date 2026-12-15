@@ -44,6 +44,7 @@ class LegacySchemaUpgradeTest {
     @Test @Transactional void startupUpgradesPopulatedLegacyTable() {
         Transaction transaction = transactions.findById(1L).orElseThrow();
         assertThat(transaction.getReferenceDate()).isNull();
+        assertThat(transaction.getTagIds()).isEmpty();
         assertThat(transaction.getAllocations()).hasSize(2).allSatisfy(part -> {
             assertThat(part.getDescription()).isEqualTo("Old split");
             assertThat(part.getReferenceDate()).isEqualTo(LocalDate.parse("2026-03-15"));

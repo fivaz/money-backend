@@ -19,6 +19,9 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import org.hibernate.annotations.BatchSize;
 
 @Data
 @Entity
@@ -54,6 +57,28 @@ public class Transaction {
     @EqualsAndHashCode.Exclude
     @ToString.Exclude
     private List<TransactionBudgetAllocation> allocations = new ArrayList<>();
+
+    @Builder.Default
+    @OneToMany(mappedBy = "transaction", cascade = CascadeType.ALL, fetch = FetchType.EAGER)
+    @BatchSize(size = 100)
+    @JsonIgnore
+    @EqualsAndHashCode.Exclude
+    @ToString.Exclude
+    private Set<TransactionTagAssignment> tagAssignments = new LinkedHashSet<>();
+
+    @Transient
+    @JsonIgnore
+    private List<Long> requestedTagIds;
+
+    @JsonProperty("tagIds")
+    public List<Long> getTagIds() {
+        if (tagAssignments == null) return List.of();
+        return tagAssignments.stream().filter(a -> !a.isDeleted() && !a.getTag().isDeleted())
+                .map(a -> a.getTag().getId()).sorted().toList();
+    }
+
+    @JsonProperty("tagIds")
+    public void setTagIds(List<Long> ids) { this.requestedTagIds = ids; }
 
     @JsonIgnore
     public BigDecimal amountForBudget(Long budgetId) {

@@ -6,6 +6,7 @@ import com.example.money.entity.BudgetTag;
 import com.example.money.entity.BudgetTagAssignment;
 import com.example.money.repository.BudgetTagAssignmentRepository;
 import com.example.money.repository.BudgetTagRepository;
+import com.example.money.repository.TransactionTagAssignmentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -19,13 +20,16 @@ import java.util.stream.Collectors;
 public class BudgetTagService {
     private final BudgetTagRepository tags;
     private final BudgetTagAssignmentRepository assignments;
+    private final TransactionTagAssignmentRepository transactionAssignments;
 
     @Transactional(readOnly = true)
     public List<BudgetTagDTO> list(String userId) {
         Map<Long, List<Long>> budgetIds = assignments.findActiveForUser(userId).stream().collect(Collectors.groupingBy(
             a -> a.getTag().getId(), Collectors.mapping(a -> a.getBudget().getId(), Collectors.toList())));
+        Map<Long, Long> transactionCounts = transactionAssignments.countActiveByTagForUser(userId).stream()
+            .collect(Collectors.toMap(row -> (Long) row[0], row -> (Long) row[1]));
         return tags.findByUserIdAndIsDeletedFalseOrderByNameAsc(userId).stream()
-            .map(t -> new BudgetTagDTO(t.getId(), t.getName(), t.getColor(), budgetIds.getOrDefault(t.getId(), List.of()))).toList();
+            .map(t -> new BudgetTagDTO(t.getId(), t.getName(), t.getColor(), budgetIds.getOrDefault(t.getId(), List.of()), transactionCounts.getOrDefault(t.getId(), 0L))).toList();
     }
 
     @Transactional
@@ -47,6 +51,7 @@ public class BudgetTagService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Tag not found."));
         tag.setDeleted(true);
         assignments.findActiveForTag(id).forEach(a -> a.setDeleted(true));
+        transactionAssignments.findActiveForTag(id).forEach(a -> a.setDeleted(true));
     }
 
     @Transactional
