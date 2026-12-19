@@ -7,11 +7,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public interface TransactionRepository extends JpaRepository<Transaction, Long> {
 
@@ -102,26 +105,46 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
     @Query("""
         SELECT t FROM Transaction t
         JOIN FETCH t.account LEFT JOIN FETCH t.destination LEFT JOIN FETCH t.budget
-        WHERE t.userId = :userId AND t.isDeleted = false AND (
-          (t.budget.id = :budgetId AND (
+        WHERE t.userId = :userId AND t.isDeleted = false AND t.budget.id = :budgetId AND (
              (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startOfMonthDate AND :endOfMonthDate)
              OR (t.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                  AND t.spreadStart <= :endOfMonthDate AND t.spreadEnd >= :startOfMonthDate)
              OR (t.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
                  AND t.date >= :startOfMonthDateTime AND t.date < :endOfMonthDateTime)
-          )) OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId AND (
+        )
+        """)
+    List<Transaction> findDirectByBudgetIdAndUserIdAndDateRange(
+        @Param("budgetId") Long budgetId, @Param("userId") String userId,
+        @Param("startOfMonthDate") LocalDate startOfMonthDate, @Param("endOfMonthDate") LocalDate endOfMonthDate,
+        @Param("startOfMonthDateTime") OffsetDateTime startOfMonthDateTime, @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime);
+
+    @Query("""
+        SELECT DISTINCT t FROM TransactionBudgetAllocation a JOIN a.transaction t
+        JOIN FETCH t.account LEFT JOIN FETCH t.destination LEFT JOIN FETCH t.budget
+        WHERE t.userId = :userId AND t.isDeleted = false AND a.budget.id = :budgetId AND (
              (a.referenceDate IS NOT NULL AND a.referenceDate BETWEEN :startOfMonthDate AND :endOfMonthDate)
              OR (a.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                  AND t.spreadStart <= :endOfMonthDate AND t.spreadEnd >= :startOfMonthDate)
              OR (a.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
                  AND t.date >= :startOfMonthDateTime AND t.date < :endOfMonthDateTime)
-          ))
         )
         """)
-    List<Transaction> findByBudgetIdAndUserIdAndDateRange(
+    List<Transaction> findSplitByBudgetIdAndUserIdAndDateRange(
         @Param("budgetId") Long budgetId, @Param("userId") String userId,
         @Param("startOfMonthDate") LocalDate startOfMonthDate, @Param("endOfMonthDate") LocalDate endOfMonthDate,
         @Param("startOfMonthDateTime") OffsetDateTime startOfMonthDateTime, @Param("endOfMonthDateTime") OffsetDateTime endOfMonthDateTime);
+
+    @Transactional(readOnly = true)
+    default List<Transaction> findByBudgetIdAndUserIdAndDateRange(Long budgetId, String userId,
+            LocalDate startOfMonthDate, LocalDate endOfMonthDate, OffsetDateTime startOfMonthDateTime,
+            OffsetDateTime endOfMonthDateTime) {
+        Map<Long, Transaction> results = new LinkedHashMap<>();
+        findDirectByBudgetIdAndUserIdAndDateRange(budgetId, userId, startOfMonthDate, endOfMonthDate,
+                startOfMonthDateTime, endOfMonthDateTime).forEach(t -> results.put(t.getId(), t));
+        findSplitByBudgetIdAndUserIdAndDateRange(budgetId, userId, startOfMonthDate, endOfMonthDate,
+                startOfMonthDateTime, endOfMonthDateTime).forEach(t -> results.putIfAbsent(t.getId(), t));
+        return List.copyOf(results.values());
+    }
 
     //    find transactions of an account from the beginning up to a given date (based on 1o spread 2o date)
     @Query("""
@@ -230,24 +253,42 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
         @Param("startDateTime") OffsetDateTime startDateTime, @Param("endDateTime") OffsetDateTime endDateTime);
 
     @Query("""
-        SELECT t FROM Transaction t WHERE t.userId = :userId AND t.isDeleted = false AND t.isPaid = true AND (
-          (t.budget.id = :budgetId AND (
+        SELECT t FROM Transaction t WHERE t.userId = :userId AND t.isDeleted = false AND t.isPaid = true
+          AND t.budget.id = :budgetId AND (
             (t.referenceDate IS NOT NULL AND t.referenceDate BETWEEN :startDate AND :endDate)
             OR (t.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                 AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
             OR (t.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                AND t.date >= :startDateTime AND t.date < :endExclusiveTime)))
-          OR EXISTS (SELECT a.id FROM TransactionBudgetAllocation a WHERE a.transaction = t AND a.budget.id = :budgetId AND (
+                AND t.date >= :startDateTime AND t.date < :endExclusiveTime))
+        """)
+    List<Transaction> findDirectByBudgetIdAndDateInRange(@Param("budgetId") Long budgetId, @Param("userId") String userId,
+        @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
+        @Param("startDateTime") OffsetDateTime startDateTime, @Param("endExclusiveTime") OffsetDateTime endExclusiveTime);
+
+    @Query("""
+        SELECT DISTINCT t FROM TransactionBudgetAllocation a JOIN a.transaction t
+        WHERE t.userId = :userId AND t.isDeleted = false AND t.isPaid = true AND a.budget.id = :budgetId AND (
             (a.referenceDate IS NOT NULL AND a.referenceDate BETWEEN :startDate AND :endDate)
             OR (a.referenceDate IS NULL AND t.spreadStart IS NOT NULL AND t.spreadEnd IS NOT NULL
                 AND t.spreadStart <= :endDate AND t.spreadEnd >= :startDate)
             OR (a.referenceDate IS NULL AND (t.spreadStart IS NULL OR t.spreadEnd IS NULL)
-                AND t.date >= :startDateTime AND t.date < :endExclusiveTime)))
+                AND t.date >= :startDateTime AND t.date < :endExclusiveTime)
         )
         """)
-    List<Transaction> findByBudgetIdAndDateInRange(@Param("budgetId") Long budgetId, @Param("userId") String userId,
+    List<Transaction> findSplitByBudgetIdAndDateInRange(@Param("budgetId") Long budgetId, @Param("userId") String userId,
         @Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate,
         @Param("startDateTime") OffsetDateTime startDateTime, @Param("endExclusiveTime") OffsetDateTime endExclusiveTime);
+
+    @Transactional(readOnly = true)
+    default List<Transaction> findByBudgetIdAndDateInRange(Long budgetId, String userId, LocalDate startDate,
+            LocalDate endDate, OffsetDateTime startDateTime, OffsetDateTime endExclusiveTime) {
+        Map<Long, Transaction> results = new LinkedHashMap<>();
+        findDirectByBudgetIdAndDateInRange(budgetId, userId, startDate, endDate, startDateTime, endExclusiveTime)
+                .forEach(t -> results.put(t.getId(), t));
+        findSplitByBudgetIdAndDateInRange(budgetId, userId, startDate, endDate, startDateTime, endExclusiveTime)
+                .forEach(t -> results.putIfAbsent(t.getId(), t));
+        return List.copyOf(results.values());
+    }
 
     // Project only the dates needed to infer the first budget month, including split parts.
     @Query("""
