@@ -162,7 +162,7 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
                 EXISTS (SELECT a.id FROM TransactionBudgetAllocation a LEFT JOIN a.budget childBudget WHERE a.transaction = t AND
                     (LOWER(childBudget.name) LIKE LOWER(CONCAT('%', :query, '%')) OR LOWER(a.description) LIKE LOWER(CONCAT('%', :query, '%'))))
               )
-            ORDER BY t.date DESC
+            ORDER BY t.date DESC, t.id DESC
             """)
     Page<Transaction> searchByDescriptionOrBudgetName(
             @Param("userId") String userId,

@@ -61,4 +61,29 @@ class TransactionSearchDetachedReadTest {
             .andExpect(jsonPath("$.content[0].id", is(transfer.getId().intValue())))
             .andExpect(jsonPath("$.content[0].destination.id", is(savings.getId().intValue())));
     }
+
+    @Test void searchOrdersAcrossMonthsAndPagesWithStableEqualTimestamps() throws Exception {
+        Account account = accounts.save(Account.builder().userId("test-user-123").name("Search chronology").build());
+        Transaction january = dated(account, "2026-01-31T12:00:00Z");
+        Transaction february = dated(account, "2026-02-01T12:00:00Z");
+        Transaction februaryTie = dated(account, "2026-02-01T12:00:00Z");
+        Transaction februaryLater = dated(account, "2026-02-01T12:00:00.123456Z");
+        Transaction lastYear = dated(account, "2025-12-31T23:00:00Z");
+
+        mvc.perform(get("/transactions/search").param("query", "Chronological test").param("size", "2").param("page", "0"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements", is(5)))
+            .andExpect(jsonPath("$.content[0].id", is(februaryLater.getId().intValue())))
+            .andExpect(jsonPath("$.content[1].id", is(februaryTie.getId().intValue())));
+        mvc.perform(get("/transactions/search").param("query", "Chronological test").param("size", "2").param("page", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.content[0].id", is(february.getId().intValue())))
+            .andExpect(jsonPath("$.content[1].id", is(january.getId().intValue())));
+        mvc.perform(get("/transactions/search").param("query", "Chronological test").param("size", "2").param("page", "2"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id", is(lastYear.getId().intValue())));
+    }
+
+    private Transaction dated(Account account, String date) {
+        return transactions.save(Transaction.builder().userId("test-user-123").description("Chronological test")
+                .account(account).amount(BigDecimal.valueOf(-100)).date(OffsetDateTime.parse(date)).isPaid(true).build());
+    }
 }
